@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "apiBaseUrl": "",
+  "username": "",
+  "password": "",
+  "clientToken": "",
+  "httpTimeoutSeconds": 10,
+  "autoRefreshToken": true,
+  "persistToken": true,
+  "useConnectionProxy": false,
+  "logLoginPackets": true
+}

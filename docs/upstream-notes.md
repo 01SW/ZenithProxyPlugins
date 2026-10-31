@@ -47,7 +47,7 @@
 | 控制者登录发档案 | `SLoginFinishedOutgoingHandler.java:206` | 控制者看到的是 bot 的档案 |
 | mixin 失败处理 | `ProxyLaunchWrapper.java:53-55` + `SharedApplicationClassLoader.java:33-52` | `FailStrategy.THROW` + 醒目报错，不是静默 |
 
-> 0.4.0 实际编译/测试所用依赖：
+> 0.5.0 实际编译/测试所用依赖：
 > `com.zenith:ZenithProxy:1.21.4-SNAPSHOT`（`1.21.4-20261029.021704-61`）。
 > 上面的行号对应该发布物的 sources jar；与文档开头的 `084e5d78` 相比有少量漂移，
 > 以**类名 + 方法名**为准。

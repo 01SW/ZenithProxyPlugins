@@ -3,10 +3,12 @@ package ltd.ws01.zenithproxy.auth;
 import com.zenith.util.config.Config;
 import ltd.ws01.zenithproxy.ExternalAuthConfig;
 import ltd.ws01.zenithproxy.ExternalAuthConfigLoader;
+import ltd.ws01.zenithproxy.ExternalAuthEnv;
 import ltd.ws01.zenithproxy.ExternalAuthPlugin;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -58,12 +60,55 @@ public final class AuthSessionManager {
 
     private final TokenStore tokenStore = new TokenStore(TokenStore.defaultPath());
 
+    /** 配置文件 + 环境变量覆盖后的有效配置；启动和 reload 时重建。 */
+    private volatile ExternalAuthConfig effectiveConfig;
+    private volatile List<String> activeEnvOverrides = List.of();
+
     // ------------------------------------------------------------------
     // 配置
     // ------------------------------------------------------------------
 
+    /**
+     * 环境变量覆盖后的有效配置。<b>不会</b>把环境变量写回 JSON。
+     */
     public ExternalAuthConfig config() {
+        return effectiveConfig;
+    }
+
+    /** 磁盘上的原始配置（PluginManager 持有的实例）。 */
+    public ExternalAuthConfig rawConfig() {
         return ExternalAuthPlugin.CONFIG;
+    }
+
+    /** 当前生效的环境变量名（不含值，用于日志 / status）。 */
+    public List<String> envOverrides() {
+        return activeEnvOverrides;
+    }
+
+    /**
+     * 重建有效配置：读取 raw config 并应用 {@link ExternalAuthEnv} 覆盖。
+     *
+     * <p>在插件加载和 {@code extauth reload} 后调用；运行期环境变量不会变化，
+     * 所以不需要每次请求都重算。
+     */
+    public void refreshEffectiveConfig() {
+        final ExternalAuthConfig raw = rawConfig();
+        if (raw == null) {
+            effectiveConfig = null;
+            activeEnvOverrides = List.of();
+            return;
+        }
+        final ExternalAuthEnv.Result result = ExternalAuthEnv.applySystemEnv(raw);
+        effectiveConfig = result.config();
+        activeEnvOverrides = result.overridden();
+        if (LOG() != null) {
+            for (final String warning : result.warnings()) {
+                LOG().warn("external auth: {}", warning);
+            }
+            if (!result.overridden().isEmpty()) {
+                LOG().info("external auth: env overrides: {}", String.join(", ", result.overridden()));
+            }
+        }
     }
 
     public boolean isEnabled() {
@@ -253,16 +298,19 @@ public final class AuthSessionManager {
      */
     public void reloadFromDisk() throws IOException {
         final ExternalAuthConfig fresh = ExternalAuthConfigLoader.read(ExternalAuthConfigLoader.DEFAULT_PATH);
-        final ExternalAuthConfig current = config();
-        if (current == null) throw new IOException("plugin config is not loaded");
-        // 先校验再覆盖：写错一个字段不应该把当前可用的配置冲掉
-        final String problem = configurationProblem(fresh);
-        if (fresh.enabled && problem != null) {
+        final ExternalAuthConfig raw = rawConfig();
+        if (raw == null) throw new IOException("plugin config is not loaded");
+        // 先按「文件 + 环境变量」预检，写错字段不应该把当前可用的配置冲掉
+        final ExternalAuthEnv.Result preview = ExternalAuthEnv.applySystemEnv(fresh);
+        final String problem = configurationProblem(preview.config());
+        if (preview.config().enabled && problem != null) {
             throw new IOException("refusing to apply unusable config: " + problem);
         }
-        ExternalAuthConfigLoader.copyInto(current, fresh);
+        ExternalAuthConfigLoader.copyInto(raw, fresh);
+        refreshEffectiveConfig();
         invalidate();
-        if (!fresh.enabled) {
+        final ExternalAuthConfig effective = config();
+        if (effective == null || !effective.enabled) {
             LOG().info("external auth: config reloaded, plugin disabled");
             return;
         }

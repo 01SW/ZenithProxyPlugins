@@ -84,7 +84,8 @@ for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
 ExternalAuthPlugin                 入口：配置 → AuthSessionManager → 模块 → 命令
 ├── ExternalAuthConfig             配置（plugins/config/external-auth.json）
 ├── ExternalAuthConfigLoader       extauth reload：读配置并覆盖字段（不替换实例）
-├── AuthSessionManager             懒认证 / token 缓存 / join 重试 / 身份对齐 / 状态统计
+├── ExternalAuthEnv                环境变量覆盖层（Docker 友好，配置只读快照）
+├── AuthSessionManager             有效配置 / 懒认证 / token 缓存 / join 重试 / 状态统计
 ├── auth.YggdrasilClient           authenticate / refresh / join（lenni0451 httpclient）
 │   ├── auth.AuthSession           accessToken + clientToken + profile（不可变）
 │   ├── auth.ProxySettings         HTTP / SOCKS4 / SOCKS5 代理设置
@@ -260,6 +261,17 @@ Drasl 的 `hasJoined` 失配返回 403，部分实现用 404；因此安全状�
 
 ---
 
+### 4.8 环境变量覆盖层：Docker 友好
+
+`ZP_EXT_AUTH_*` 与 JSON 字段一一对应（见 `ExternalAuthEnv`）。设计要点：
+
+- 只生成**有效配置快照**，不修改 `PluginManager` 持有的原始配置，也不会把环境变量写回 JSON
+- 非空环境变量优先；空值忽略；非法布尔 / 整数打 warning 后回退 JSON
+- 启动和 `extauth reload` 时重建快照；环境变量本身需要重启进程才能改变
+- `extauth status` 的 `Env Overrides` 显示哪些变量生效（只显示名字，不显示密码）
+
+---
+
 ## 5. 实施计划
 
 | 步骤 | 内容 | 状态 |
@@ -276,8 +288,9 @@ Drasl 的 `hasJoined` 失配返回 403，部分实现用 404；因此安全状�
 | 9 | 配置热重载 + 认证/join 延迟观测 | ✅ 0.3.0 |
 | 10 | token 落盘（重启跳过 authenticate） | ✅ 0.4.0 |
 | 11 | 认证请求走 `client.connectionProxy`（SOCKS5 / SOCKS4 / HTTP） | ✅ 0.4.0 |
+| 12 | 纯环境变量配置 + 使用文档 + 初始配置模板 | ✅ 0.5.0 |
 
-> 0.4.0 起 **bot 侧功能完成**，没有必须做的待办。
+> 0.5.0 起 **bot 侧功能完成**，没有必须做的待办。
 
 > 步骤 0 最关键：如果目标服是 **offline-mode**，`accountType=OFFLINE` + 填个名字就能直接进，
 > 本插件完全不需要。

@@ -10,7 +10,7 @@
 
 ## 状态
 
-**0.4.0 — bot 侧功能完成。**
+**0.5.0 — bot 侧功能完成。**
 
 已完成：
 
@@ -28,7 +28,9 @@
 - ✅ status 显示认证 / join 延迟与最后一次 join 时间
 - ✅ token 落盘（`plugins/config/external-auth-token.json`，0600），重启跳过 authenticate
 - ✅ 认证请求可走 ZenithProxy 的 `client.connectionProxy`（SOCKS5 / SOCKS4 / HTTP）
-- ✅ 33 个单元测试（不联网、不依赖代理进程；含 HTTP / SOCKS5 代理转发测试）
+- ✅ 纯环境变量配置（`ZP_EXT_AUTH_*`），适合 Docker / 容器；环境变量优先于 JSON
+- ✅ 初始配置模板放在仓库：[examples/external-auth.json](examples/external-auth.json)
+- ✅ 40 个单元测试（不联网、不依赖代理进程；含 HTTP / SOCKS5 代理转发测试）
 - ✅ 已在真实 Drasl（4.0.1）+ 真实 1.21.4 online-mode 目标服上完成登录验证
       （`Online`，加密握手与 Drasl `join` 均通过）
 
@@ -42,7 +44,7 @@
 > 而控制者继续使用正版账号已经能满足管理需求。分析保留在
 > [design.md §4.4 / §4.5](docs/design.md) 作为参考。
 
-设计见 [docs/design.md](docs/design.md)。
+使用文档：[docs/usage.md](docs/usage.md) · 设计：[docs/design.md](docs/design.md)
 
 ---
 
@@ -98,7 +100,7 @@ plugins download <你的 jar 发布地址>
 加载后日志里会出现：
 
 ```
-ZenithProxyExternalAuth 0.4.0 loading (MC 1.21.4)
+ZenithProxyExternalAuth 0.5.0 loading (MC 1.21.4)
 client codec 'external-auth' registered (priority 10, LOGIN: hello inbound + hello outbound)
 ZenithProxyExternalAuth loaded. config: plugins/config/external-auth.json
 ```
@@ -108,6 +110,10 @@ ZenithProxyExternalAuth loaded. config: plugins/config/external-auth.json
 ```
 extauth status
 ```
+
+> 注意：**只放 jar 不会自动登录**。第一次启动只生成空配置，需要填
+> `apiBaseUrl` / `username` / 密码（或设置环境变量），然后重启或 `extauth reload`。
+> 完整步骤见 [docs/usage.md](docs/usage.md)。
 
 ---
 
@@ -144,6 +150,21 @@ extauth status
 | `logLoginPackets` | 联调用，打印捕获到的 hello 包 |
 
 > 明文密码会落在 `plugins/config/external-auth.json`。请 `chmod 600`，并确保不要提交到仓库。
+
+### 环境变量（Docker）
+
+所有字段都可以用 `ZP_EXT_AUTH_*` 环境变量覆盖，**非空环境变量优先于 JSON**，
+并且不会写回配置文件。最常用的三个：
+
+```bash
+export ZP_EXT_AUTH_API_URL='https://drasl.example.com/authlib-injector'
+export ZP_EXT_AUTH_USERNAME='Alice'
+export ZP_EXT_AUTH_PASSWORD='********'
+```
+
+完整变量表（`ZP_EXT_AUTH_ENABLED` / `CLIENT_TOKEN` / `HTTP_TIMEOUT_SECONDS` /
+`PERSIST_TOKEN` / `USE_CONNECTION_PROXY` / `LOG_LOGIN_PACKETS` 等）和 Docker 示例见
+[docs/usage.md](docs/usage.md)。
 
 ### token 缓存文件
 
@@ -270,9 +291,11 @@ Gradle 会通过 foojay resolver 自动下载 JDK 25；离线环境请自行准�
 
 | 文档 | 内容 |
 |---|---|
+| [docs/usage.md](docs/usage.md) | **使用文档**：安装、环境变量、token、代理、Docker、排错 |
 | [docs/design.md](docs/design.md) | 架构、拦截原理、关键决策、实施计划 |
 | [docs/yggdrasil.md](docs/yggdrasil.md) | 外部认证接口约定 + Drasl 对接细节 + curl 验证 |
 | [docs/upstream-notes.md](docs/upstream-notes.md) | 上游源码关键位置索引、升级核对清单 |
+| [examples/external-auth.json](examples/external-auth.json) | 初始配置模板 |
 
 ---
 

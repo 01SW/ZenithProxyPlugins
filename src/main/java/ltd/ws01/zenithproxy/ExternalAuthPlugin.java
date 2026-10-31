@@ -53,6 +53,8 @@ public class ExternalAuthPlugin implements ZenithProxyPlugin {
         // 必须在任何模块或命令读取它之前初始化
         CONFIG = pluginAPI.registerConfig(BuildConstants.PLUGIN_ID, ExternalAuthConfig.class);
         AUTH = new AuthSessionManager();
+        // 把环境变量覆盖层叠加上去；之后的逻辑只读 AUTH.config()（有效配置）
+        AUTH.refreshEffectiveConfig();
 
         pluginAPI.registerModule(new ExternalAuthModule());
         pluginAPI.registerCommand(new ExternalAuthCommand());
@@ -62,14 +64,18 @@ public class ExternalAuthPlugin implements ZenithProxyPlugin {
             final String problem = AUTH.configurationProblem();
             if (problem != null) {
                 LOG.warn("external auth is enabled but not usable yet: {}. "
+                    + "Edit plugins/config/external-auth.json (apiBaseUrl / username / password), "
+                    + "or set ZP_EXT_AUTH_API_URL / ZP_EXT_AUTH_USERNAME / ZP_EXT_AUTH_PASSWORD; "
+                    + "then restart or run `extauth reload`. "
                     + "The plugin will leave authentication to ZenithProxy until this is fixed.", problem);
             } else {
+                final ExternalAuthConfig effective = AUTH.config();
                 // 顺序：先按配置对齐身份，再让恢复的 token 覆盖成真实档案名，最后才认证
                 AUTH.applyStartupIdentity();
                 AUTH.restorePersistedToken();
                 LOG.info("external auth: api={} username={} timeout={}s proxy={} tokenFile={}",
-                    AUTH.normalizedApiBaseUrl(), CONFIG.username, CONFIG.httpTimeoutSeconds,
-                    AUTH.proxyDescription(), CONFIG.persistToken ? "on" : "off");
+                    AUTH.normalizedApiBaseUrl(), effective.username, effective.httpTimeoutSeconds,
+                    AUTH.proxyDescription(), effective.persistToken ? "on" : "off");
                 final String proxyProblem = AUTH.proxyProblem();
                 if (proxyProblem != null) LOG.warn("external auth: {}", proxyProblem);
                 final String proxyWarning = AUTH.proxyWarning();

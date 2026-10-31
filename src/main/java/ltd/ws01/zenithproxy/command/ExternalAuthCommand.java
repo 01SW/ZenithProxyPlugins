@@ -7,6 +7,8 @@ import com.zenith.command.api.CommandContext;
 import com.zenith.command.api.CommandSource;
 import com.zenith.command.api.CommandUsage;
 import com.zenith.discord.Embed;
+import ltd.ws01.zenithproxy.ExternalAuthConfig;
+import ltd.ws01.zenithproxy.ExternalAuthEnv;
 import ltd.ws01.zenithproxy.ExternalAuthPlugin;
 import ltd.ws01.zenithproxy.auth.AuthSession;
 import ltd.ws01.zenithproxy.auth.AuthSessionManager;
@@ -188,6 +190,9 @@ public class ExternalAuthCommand extends Command {
             .addField("Account Type", com.zenith.Globals.CONFIG.authentication.accountType.name(), true)
             .addField("Proxy", manager.proxyDescription(), true)
             .addField("Token File", tokenFileText(), true)
+            .addField("Env Overrides", manager.envOverrides().isEmpty()
+                ? "-"
+                : String.join(", ", manager.envOverrides()), false)
             .addField("Session", sessionText(status), false)
             .addField("Auth", status.authCount() + " attempt(s), last " + ago(status.lastAuthAttemptMillis())
                 + latencySuffix(status.lastAuthLatencyMillis()), true)
@@ -209,7 +214,7 @@ public class ExternalAuthCommand extends Command {
     }
 
     private static String tokenFileText() {
-        final var config = ExternalAuthPlugin.CONFIG;
+        final ExternalAuthConfig config = effectiveConfig();
         if (config == null) return "-";
         if (!config.persistToken) return "disabled";
         try {
@@ -222,12 +227,16 @@ public class ExternalAuthCommand extends Command {
     }
 
     private static String passwordSource() {
-        final var config = ExternalAuthPlugin.CONFIG;
+        if (ExternalAuthEnv.passwordFromEnv()) return "set (" + ExternalAuthEnv.PASSWORD + ")";
+        final ExternalAuthConfig config = effectiveConfig();
         if (config == null) return "-";
         if (config.password != null && !config.password.isEmpty()) return "set (config)";
-        final String fromEnv = System.getenv(AuthSessionManager.PASSWORD_ENV);
-        if (fromEnv != null && !fromEnv.isEmpty()) return "set (" + AuthSessionManager.PASSWORD_ENV + ")";
         return "not set";
+    }
+
+    private static ExternalAuthConfig effectiveConfig() {
+        final AuthSessionManager manager = ExternalAuthPlugin.AUTH;
+        return manager == null ? null : manager.config();
     }
 
     private static String blankOrDash(final String value) {
