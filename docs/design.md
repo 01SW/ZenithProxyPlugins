@@ -70,7 +70,8 @@ for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
 
 > **没有**复用 `com.zenith.feature.api.Api`：它的 `baseUrl` 是包私有、请求超时写死 12 秒，
 > 而且会在类初始化时碰 `Globals` 的静态状态，让协议客户端无法脱离代理进程测试。
-> 认证请求本身很短，`YggdrasilClient` 用 `java.net.http` 自建更合适（也便于单元测试）。
+> 认证请求使用 ZenithProxy 已内置的 `net.lenni0451.commons.httpclient`（上游 `Authenticator` 用的也是它），
+> 这样 SOCKS5 / SOCKS4 / HTTP 代理和 HTTP 代理认证都能直接复用，且不增加任何运行时依赖。
 
 唯一不能复用、必须自己实现的是 `joinServer()` 里那个写死的 URL 和它背后的请求逻辑；
 `authenticate` / `refresh` 上游也没有对外的等价方法。
@@ -82,15 +83,18 @@ for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
 ```
 ExternalAuthPlugin                 入口：配置 → AuthSessionManager → 模块 → 命令
 ├── ExternalAuthConfig             配置（plugins/config/external-auth.json）
+├── ExternalAuthConfigLoader       extauth reload：读配置并覆盖字段（不替换实例）
 ├── AuthSessionManager             懒认证 / token 缓存 / join 重试 / 身份对齐 / 状态统计
-├── auth.YggdrasilClient           纯 HTTP 客户端：authenticate / refresh / join
+├── auth.YggdrasilClient           authenticate / refresh / join（lenni0451 httpclient）
 │   ├── auth.AuthSession           accessToken + clientToken + profile（不可变）
+│   ├── auth.ProxySettings         HTTP / SOCKS4 / SOCKS5 代理设置
+│   ├── auth.TokenStore            accessToken 落盘（plugins/config/<id>-token.json，0600）
 │   └── auth.YggdrasilException    区分「被拒绝（401/403）」和「不可达 / 超时 / 解析失败」
 ├── ExternalAuthModule             enabledSetting() 恒 true；注册 codec
 │   └── PacketHandlerCodec         id="external-auth", priority=10, LOGIN
 │       ├── inbound  ClientboundHelloPacket  → ExternalAuthHelloHandler
 │       └── outbound ServerboundHelloPacket  → HelloNameOverrideHandler
-└── ExternalAuthCommand            extauth status | test | refresh | reset
+└── ExternalAuthCommand            extauth status | test | refresh | reload | reset
 ```
 
 ### ExternalAuthHelloHandler 的实际逻辑
@@ -181,7 +185,10 @@ codec 是在 `Module#enable()` 里注册的（`Module.java:76-81`），而 `regi
 所以 `ExternalAuthModule.enabledSetting()` 直接 `return true`，开关只放在配置字段里供逻辑判断，
 不参与模块启停。
 
-### 4.4 如果将来要做服务端侧（正版 + 外置并存），用 mixin 而不是核心补丁
+### 4.4 服务端侧（控制者外置）：评估结论是不做
+
+> **决策（2026-10-31）：不做。** 控制者继续使用 Mojang 正版账号登录代理，
+> 插件不注册任何 mixin，核心保持零 diff。下面保留评估过程，供未来需求变化时参考。
 
 给 `SessionServerApi` 加「按方向路由的 baseUrl」看起来只是 30 行，但它有一个隐藏成本：
 
@@ -213,9 +220,43 @@ if (response.statusCode() != 200) { ... return Optional.empty(); }  // :73-80  �
 如果按「Mojang 查不到就去问外部服务器」实现回退，那么 **Mojang 一抖动，所有人都会回退到外部服务器**——
 这时在外部服务器注册了同名账号的人，就能顶替正版玩家。
 
-正确做法：**404 / 403 才回退**，超时 / 5xx / 429 直接拒绝并重试。
+正确做法：**只有在服务端明确表示「没有这个会话」时才回退**——Mojang 返回 204，
+Drasl 的 `hasJoined` 失配返回 403，部分实现用 404；因此安全状态白名单是 **204 / 403 / 404**。
+超时 / 5xx / 429 一律直接拒绝，不回退。
+
 代码里专门有 `body.startsWith("<!DOCTYPE html>")` 判限流的分支（`:48`、`:74`），
 说明 Mojang 限流是常态而非理论风险。
+
+**补充（2026-10-31 实测）**：Mojang `hasJoined` 对「没有该会话」返回的是 **204 No Content**，
+不是 404。如果将来实现回退，安全状态白名单应是 **204 / 403 / 404**；
+5xx / 429 / 超时一律不回退。当前版本不走服务端侧，此条仅作记录。
+
+---
+
+### 4.6 token 落盘：只做缓存，不替代密码
+
+`persistToken=true` 时，认证成功/refresh 成功会把 token 写入
+`plugins/config/external-auth-token.json`（尽量 0600、原子写入）。
+
+- 启动时先尝试恢复；API 地址、认证用户名、显式 `clientToken` 任一不匹配就丢弃
+- 恢复成功后仍需要配置完整（尤其是密码）才能启用插件：token 只省掉 authenticate，
+  一旦 join 被拒还是要 refresh / 重新认证
+- token 是明文 bearer credential，因此提供 `persistToken=false` 和 `extauth reset` 两个出口
+- 损坏 / 版本不支持 / 缺字段的文件会被删掉并重新认证，不会阻止启动
+
+### 4.7 认证代理：复用 `client.connectionProxy`
+
+`useConnectionProxy=true` 且 `config.json` 里 `client.connectionProxy.enabled=true` 时，
+认证请求走同一套代理。实现分两条执行器：
+
+| 代理类型 | lenni executor | 说明 |
+|---|---|---|
+| 直连 | `HTTP_CLIENT`（默认） | JDK 11 `HttpClient` |
+| HTTP | `HTTP_CLIENT` | 支持代理用户名密码、HTTPS CONNECT |
+| SOCKS4 / SOCKS5 | `URL_CONNECTION` | JDK `HttpClient` **不支持** SOCKS，必须换执行器 |
+
+已知限制：JDK 的 SOCKS 传输没有接入代理用户名密码，因此 **SOCKS 代理不支持认证**；
+需要认证请用 HTTP 代理。代理开关只影响认证请求，不影响 bot → 目标服的连接。
 
 ---
 
@@ -231,6 +272,12 @@ if (response.statusCode() != 200) { ... return Optional.empty(); }  // :73-80  �
 | 5 | 错误提示、失败分类、重连行为 | ✅ 0.2.0（`extauth status` + 单元测试覆盖协议层） |
 | 6 | 白名单按 UUID 加 | 文档已写（§6.4），属于部署操作 |
 | 7 | 真实 Drasl + 真实目标服联调 | ✅ 0.2.0（Drasl 4.0.1 + 1.21.4 online-mode，登录后 `Online`） |
+| 8 | 控制者外置登录（服务端侧） | ❌ 明确不做（2026-10-31 决定） |
+| 9 | 配置热重载 + 认证/join 延迟观测 | ✅ 0.3.0 |
+| 10 | token 落盘（重启跳过 authenticate） | ✅ 0.4.0 |
+| 11 | 认证请求走 `client.connectionProxy`（SOCKS5 / SOCKS4 / HTTP） | ✅ 0.4.0 |
+
+> 0.4.0 起 **bot 侧功能完成**，没有必须做的待办。
 
 > 步骤 0 最关键：如果目标服是 **offline-mode**，`accountType=OFFLINE` + 填个名字就能直接进，
 > 本插件完全不需要。
@@ -270,12 +317,12 @@ Drasl 默认 `TokenExpireSec = 0`，token 到 2038 年才过期。
 
 ### 6.4 白名单
 
-- 控制者（正版）用 `whitelist add <名字>` 即可，Mojang 查得到
-- 外部账号**必须按 UUID 加**：`PlayerList.add(username)` 会走
-  `getProfileFromUsername` → `MojangApi` → `CraftheadApi` → `MCCompanionApi`
-  （`PlayerListsManager.java:111-114`），三级都查不到外部账号；
+- **目标服**的白名单（如果开启了）：bot 的外部账号必须按 UUID 加。
+  `PlayerList.add(username)` 会走 `getProfileFromUsername` → `MojangApi` → `CraftheadApi`
+  → `MCCompanionApi`（`PlayerListsManager.java:111-114`），三级都查不到外部账号；
   更糟的是**若有同名 Mojang 账号，会写入错误 UUID**，之后永远连不上
-- bot 自己的外部账号**不需要**进白名单——白名单管的是「谁能连进代理」，bot 是代理自己的客户端
+- **代理**自己的白名单只处理控制者。控制者是正版账号，用 `whitelist add <名字>` 即可，Mojang 查得到
+- bot 自己的外部账号**不需要**进代理白名单——白名单管的是「谁能连进代理」，bot 是代理自己的客户端
 
 ### 6.5 OFFLINE 的副作用
 
@@ -291,4 +338,13 @@ Drasl 默认 `TokenExpireSec = 0`，token 到 2038 年才过期。
 
 外部认证发生在 ZenithProxy 内部，与你的客户端无关。
 装了反而会让客户端去查外部服务器，而代理问的是 Mojang → 登不进。
-只有「用外部账号控制代理」那一步才需要。
+控制者用正常的正版客户端即可，不需要装 authlib-injector。
+
+### 6.7 凭据文件与代理
+
+- `plugins/config/external-auth-token.json` 是**明文 bearer token**，权限应为 0600；
+  插件会在权限过宽时告警。共享目录 / 备份 / 容器镜像里要注意别把它带出去
+- `plugins/config/external-auth.json` 里的明文密码同理；推荐环境变量 `ZP_EXT_AUTH_PASSWORD`
+- 认证代理只是**客户端出站**：代理挂掉时 authenticate / refresh / join 都会失败，
+  表现为 `External auth failed: cannot reach …`；`extauth status` 会显示当前代理
+- SOCKS 代理不支持用户名密码（见 §4.7），配了也会被忽略；需要认证请用 HTTP 代理

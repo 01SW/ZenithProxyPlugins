@@ -33,7 +33,7 @@ https://drasl.example.com/authlib-injector        ← apiBaseUrl（配置项）
 | 用途 | 完整地址 | 谁用 |
 |---|---|---|
 | 认证（换 token） | `{apiBaseUrl}/authserver` | 本插件自己拼 |
-| 会话（join / hasJoined） | `{apiBaseUrl}/sessionserver` | 若将来做服务端侧回退 |
+| 会话（join / hasJoined） | `{apiBaseUrl}/sessionserver` | 本插件用 `join`；`hasJoined` 不使用（服务端侧不做） |
 
 插件只用一个配置项 `apiBaseUrl`，两个前缀由代码拼接，避免配置漂移。
 
@@ -97,8 +97,9 @@ GET {apiBaseUrl}/sessionserver/session/minecraft/hasJoined?username=<name>&serve
 
 命中返回 `200` + profile；不命中返回 `403`（Drasl `session.go:198`）。
 
-> 插件目前只做**客户端侧**（bot 自己登录目标服），不调用 `hasJoined`。
-> 它列在这里是因为将来做「正版控制者 + 外部账号并存」时需要（见 design.md §4.4）。
+> 插件只做**客户端侧**（bot 自己登录目标服），不调用 `hasJoined`。
+> 服务端侧（让控制者也用外置账号）已明确不做，本节仅作为协议参考保留。
+> 将来若要做，安全回退的状态码见 design.md §4.5（实测 Mojang 失配返回 204）。
 
 ### 2.4 refresh
 

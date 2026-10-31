@@ -10,8 +10,11 @@ import com.zenith.discord.Embed;
 import ltd.ws01.zenithproxy.ExternalAuthPlugin;
 import ltd.ws01.zenithproxy.auth.AuthSession;
 import ltd.ws01.zenithproxy.auth.AuthSessionManager;
+import ltd.ws01.zenithproxy.auth.TokenStore;
 import ltd.ws01.zenithproxy.auth.YggdrasilException;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.time.Duration;
 
 import static com.zenith.Globals.EXECUTOR;
@@ -47,9 +50,10 @@ public class ExternalAuthCommand extends Command {
                 `status`  配置 / token 缓存 / join 统计（不发网络请求）
                 `test`    强制重新认证，验证 API 地址与账号密码
                 `refresh` 刷新 token（失败则完整重新认证）
+                `reload`  重新读取 plugins/config/external-auth.json
                 `reset`   丢弃缓存的 token
                 """)
-            .usageLines("status", "test", "refresh", "reset")
+            .usageLines("status", "test", "refresh", "reload", "reset")
             .build();
     }
 
@@ -70,11 +74,32 @@ public class ExternalAuthCommand extends Command {
             .then(literal("refresh").executes(c -> {
                 return runAsync(c, "Refresh", () -> ExternalAuthPlugin.AUTH.refreshNow());
             }))
+            .then(literal("reload").executes(c -> {
+                try {
+                    ExternalAuthPlugin.AUTH.reloadFromDisk();
+                    final AuthSessionManager.Status status = ExternalAuthPlugin.AUTH.status();
+                    c.getSource().getEmbed()
+                        .title("External Auth Reloaded")
+                        .primaryColor()
+                        .addField("API Base", blankOrDash(status.apiBaseUrl()))
+                        .addField("Username", blankOrDash(status.username()), true)
+                        .addField("Status", status.problem() == null
+                            ? "re-authenticating in background"
+                            : status.problem());
+                } catch (final Exception e) {
+                    ExternalAuthPlugin.LOG.warn("extauth reload failed: {}", e.getMessage());
+                    c.getSource().getEmbed()
+                        .title("External Auth Reload Failed")
+                        .errorColor()
+                        .addField("Error", safe(e.getMessage()));
+                }
+                return OK;
+            }))
             .then(literal("reset").executes(c -> {
                 ExternalAuthPlugin.AUTH.invalidate();
                 c.getSource().getEmbed()
                     .title("External Auth Reset")
-                    .addField("Session", "cached token cleared; the next connection will authenticate again")
+                    .addField("Session", "cached token cleared (memory + token file); the next connection will authenticate again")
                     .primaryColor();
                 return OK;
             }));
@@ -161,9 +186,15 @@ public class ExternalAuthCommand extends Command {
             .addField("Username", blankOrDash(status.username()), true)
             .addField("Password", passwordSource(), true)
             .addField("Account Type", com.zenith.Globals.CONFIG.authentication.accountType.name(), true)
+            .addField("Proxy", manager.proxyDescription(), true)
+            .addField("Token File", tokenFileText(), true)
             .addField("Session", sessionText(status), false)
-            .addField("Auth", status.authCount() + " attempt(s), last " + ago(status.lastAuthAttemptMillis()), true)
-            .addField("Join", status.joinAttempts() + " attempt(s), " + status.joinFailures() + " failed", true);
+            .addField("Auth", status.authCount() + " attempt(s), last " + ago(status.lastAuthAttemptMillis())
+                + latencySuffix(status.lastAuthLatencyMillis()), true)
+            .addField("Join", status.joinAttempts() + " attempt(s), " + status.joinFailures() + " failed", true)
+            .addField("Last Join", status.lastJoinAtMillis() <= 0
+                ? "never"
+                : ago(status.lastJoinAtMillis()) + latencySuffix(status.lastJoinLatencyMillis()), true);
         if (status.problem() != null) {
             embed.addField("Problem", status.problem(), false);
         }
@@ -175,6 +206,19 @@ public class ExternalAuthCommand extends Command {
     private static String sessionText(final AuthSessionManager.Status status) {
         if (!status.authenticated()) return "not authenticated (will authenticate on next log-in)";
         return status.profileName() + " (" + status.profileId() + "), token age " + ago(status.authenticatedAtMillis());
+    }
+
+    private static String tokenFileText() {
+        final var config = ExternalAuthPlugin.CONFIG;
+        if (config == null) return "-";
+        if (!config.persistToken) return "disabled";
+        try {
+            final var path = TokenStore.defaultPath();
+            if (!Files.isRegularFile(path)) return "on (empty)";
+            return "on (" + ago(Files.getLastModifiedTime(path).toMillis()) + ")";
+        } catch (final IOException e) {
+            return "on (unreadable)";
+        }
     }
 
     private static String passwordSource() {
@@ -192,6 +236,10 @@ public class ExternalAuthCommand extends Command {
 
     private static String safe(final String value) {
         return value == null || value.isBlank() ? "(no message)" : truncate(value);
+    }
+
+    private static String latencySuffix(final long latencyMillis) {
+        return latencyMillis <= 0 ? "" : " (" + latencyMillis + "ms)";
     }
 
     private static String truncate(final String value) {

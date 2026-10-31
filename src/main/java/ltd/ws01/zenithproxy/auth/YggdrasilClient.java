@@ -6,12 +6,20 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 
+import net.lenni0451.commons.httpclient.HttpClient;
+import net.lenni0451.commons.httpclient.HttpResponse;
+import net.lenni0451.commons.httpclient.constants.ContentTypes;
+import net.lenni0451.commons.httpclient.content.impl.StringContent;
+import net.lenni0451.commons.httpclient.executor.ExecutorType;
+import net.lenni0451.commons.httpclient.proxy.ProxyHandler;
+import net.lenni0451.commons.httpclient.proxy.ProxyType;
+import net.lenni0451.commons.httpclient.requests.impl.PostRequest;
+
+import java.io.IOException;
+import java.net.MalformedURLException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
-import java.time.Duration;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -40,7 +48,7 @@ public final class YggdrasilClient {
     private static final int MAX_BODY_IN_LOG = 200;
 
     private final String baseUrl;
-    private final Duration requestTimeout;
+    private final int timeoutMillis;
     private final HttpClient http;
 
     /**
@@ -49,14 +57,40 @@ public final class YggdrasilClient {
      * @param timeoutSeconds 单次请求超时（秒），至少 1 秒
      */
     public YggdrasilClient(final String apiBaseUrl, final int timeoutSeconds) {
+        this(apiBaseUrl, timeoutSeconds, null);
+    }
+
+    /**
+     * @param proxy 认证请求使用的代理；null = 直连。
+     *              支持 HTTP / SOCKS4 / SOCKS5，来自 ZenithProxy 的 {@code client.connectionProxy}。
+     */
+    public YggdrasilClient(final String apiBaseUrl, final int timeoutSeconds, final ProxySettings proxy) {
         this.baseUrl = normalizeBaseUrl(apiBaseUrl);
         final int timeout = Math.max(1, timeoutSeconds);
-        this.requestTimeout = Duration.ofSeconds(timeout);
-        this.http = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.ALWAYS)
+        this.timeoutMillis = timeout * 1000;
+        // Java 11 HttpClient（lenni 的 HTTP_CLIENT executor）只支持 HTTP 代理；
+        // SOCKS4/5 必须换回 URLConnection executor
+        final boolean socksProxy = proxy != null
+            && (proxy.type() == ProxySettings.Type.SOCKS4 || proxy.type() == ProxySettings.Type.SOCKS5);
+        this.http = (socksProxy ? new HttpClient(ExecutorType.URL_CONNECTION) : new HttpClient())
+            .setFollowRedirects(true)
             // TCP 建连不该和整体超时混为一谈：认证服务器宕机时，3 秒连不上就足够判断了
-            .connectTimeout(Duration.ofSeconds(Math.min(3, timeout)))
-            .build();
+            .setConnectTimeout(Math.min(3000, timeoutMillis))
+            .setReadTimeout(timeoutMillis)
+            .setHeader("User-Agent", "ZenithProxyExternalAuth");
+        if (proxy != null) {
+            this.http.setProxyHandler(new ProxyHandler(
+                switch (proxy.type()) {
+                    case HTTP -> ProxyType.HTTP;
+                    case SOCKS4 -> ProxyType.SOCKS4;
+                    case SOCKS5 -> ProxyType.SOCKS5;
+                },
+                proxy.host(),
+                proxy.port(),
+                // 无认证时传 null；传空串会被 ProxyHandler 当成“已设置认证”
+                proxy.hasAuthentication() ? proxy.username() : null,
+                proxy.hasAuthentication() ? (proxy.password() == null ? "" : proxy.password()) : null));
+        }
     }
 
     public String getBaseUrl() {
@@ -137,7 +171,7 @@ public final class YggdrasilClient {
         body.add("agent", agent);
         body.addProperty("requestUser", true);
 
-        final HttpResponse<String> response = post(AUTH_PATH + "/authenticate", body);
+        final HttpResult response = post(AUTH_PATH + "/authenticate", body);
         if (response.statusCode() != 200) {
             throw error("authenticate", response);
         }
@@ -185,7 +219,7 @@ public final class YggdrasilClient {
         body.addProperty("accessToken", current.accessToken());
         body.addProperty("clientToken", current.clientToken());
 
-        final HttpResponse<String> response = post(AUTH_PATH + "/refresh", body);
+        final HttpResult response = post(AUTH_PATH + "/refresh", body);
         if (response.statusCode() != 200) {
             throw error("refresh", response);
         }
@@ -227,7 +261,7 @@ public final class YggdrasilClient {
         body.addProperty("selectedProfile", session.profileId().toString());
         body.addProperty("serverId", serverId == null ? "" : serverId);
 
-        final HttpResponse<String> response = post(SESSION_PATH + "/session/minecraft/join", body);
+        final HttpResult response = post(SESSION_PATH + "/session/minecraft/join", body);
         final int status = response.statusCode();
         if (status == 204 || status == 200) {
             return;
@@ -239,39 +273,46 @@ public final class YggdrasilClient {
     // HTTP
     // ------------------------------------------------------------------
 
-    private HttpResponse<String> post(final String path, final JsonObject body) throws YggdrasilException {
-        final HttpRequest request;
+    private HttpResult post(final String path, final JsonObject body) throws YggdrasilException {
+        final String url = baseUrl + path;
         try {
-            request = HttpRequest.newBuilder(URI.create(baseUrl + path))
-                .timeout(requestTimeout)
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-                .build();
-        } catch (final IllegalArgumentException e) {
-            throw new YggdrasilException(-1, "InvalidUrl",
-                "invalid URL: " + baseUrl + path, e);
-        }
-        try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (final HttpTimeoutException e) {
-            throw new YggdrasilException(-1, "Timeout",
-                "request to " + path + " timed out after " + requestTimeout.toSeconds() + "s", e);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new YggdrasilException(-1, "Interrupted",
-                "interrupted while calling " + path, e);
-        } catch (final Exception e) {
+            final PostRequest request = http.post(url);
+            request.setHeader("Accept", "application/json");
+            request.setContent(new StringContent(ContentTypes.APPLICATION_JSON, body.toString(), StandardCharsets.UTF_8));
+            final HttpResponse response = http.execute(request);
+            return new HttpResult(response.getStatusCode(), response.getDecodedContent().getAsString());
+        } catch (final MalformedURLException e) {
+            throw new YggdrasilException(-1, "InvalidUrl", "invalid URL: " + url, e);
+        } catch (final IOException e) {
+            if (isTimeout(e)) {
+                throw new YggdrasilException(-1, "Timeout",
+                    "request to " + path + " timed out after " + (timeoutMillis / 1000) + "s", e);
+            }
             throw new YggdrasilException(-1, "Unreachable",
                 "cannot reach " + baseUrl + " (" + rootMessage(e) + ")", e);
         }
+    }
+
+    private record HttpResult(int statusCode, String body) {}
+
+    /**
+     * lenni0451 的 httpclient 会把底层 SocketTimeoutException 包在 IOException 里，
+     * 沿 cause 链找一遍才能把「超时」和「连不上」区分开。
+     */
+    private static boolean isTimeout(final Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SocketTimeoutException) return true;
+            current = current.getCause();
+        }
+        return false;
     }
 
     /**
      * 把非 2xx 响应翻译成可读错误：优先用服务端的 {@code errorMessage}，
      * 拿不到再退回截断后的 body。
      */
-    private YggdrasilException error(final String operation, final HttpResponse<String> response) {
+    private YggdrasilException error(final String operation, final HttpResult response) {
         final JsonObject json = tryParseObject(response.body());
         final String errorCode = json == null ? null : string(json, "error");
         String detail = json == null ? null : firstNonBlank(
@@ -308,7 +349,7 @@ public final class YggdrasilClient {
         return abbreviate(trimmed);
     }
 
-    private static JsonObject parseObject(final String operation, final HttpResponse<String> response) throws YggdrasilException {
+    private static JsonObject parseObject(final String operation, final HttpResult response) throws YggdrasilException {
         final JsonObject json = tryParseObject(response.body());
         if (json == null) {
             throw new YggdrasilException(response.statusCode(), "InvalidResponse",

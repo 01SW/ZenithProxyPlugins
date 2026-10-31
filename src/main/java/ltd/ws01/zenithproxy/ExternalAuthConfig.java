@@ -49,6 +49,22 @@ public class ExternalAuthConfig {
      */
     public boolean autoRefreshToken = true;
 
+    /**
+     * 是否把 accessToken 持久化到 {@code plugins/config/external-auth-token.json}（权限 0600）。
+     *
+     * <p>作用是重启后跳过 authenticate 直接恢复会话；文件里是明文 bearer token，
+     * 拿到它等价于拿到该账号的 join 能力。不需要的话设 {@code false}。
+     */
+    public boolean persistToken = true;
+
+    /**
+     * 认证 HTTP 是否跟随 ZenithProxy 的 {@code client.connectionProxy} 设置
+     * （支持 SOCKS5 / SOCKS4 / HTTP）。
+     *
+     * <p>只有同时满足 `client.connectionProxy.enabled=true` 才会生效。
+     */
+    public boolean useConnectionProxy = false;
+
     /** 是否在日志中打印捕获到的 LOGIN 阶段 hello 包，用于联调。 */
     public boolean logLoginPackets = true;
 }

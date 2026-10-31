@@ -12,6 +12,8 @@ out/
 # ./gradlew run 会在仓库根生成 run/，内含 ZenithProxy 配置、认证缓存与插件配置
 /run/
 /log/
+# 若直接在仓库根启动代理，plugins/ 下会有配置和 token 缓存
+/plugins/
 
 # 本地凭证，绝不入库
 /*.json*

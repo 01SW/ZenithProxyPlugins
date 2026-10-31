@@ -22,7 +22,8 @@ import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
  *   <li>{@code registerCommand}</li>
  *   <li>{@link AuthSessionManager#applyStartupIdentity} —— 必须在第一次 {@code logIn()} 前，
  *       否则本次登录带的是旧的名字 / UUID</li>
- *   <li>{@link AuthSessionManager#warmUpAsync} —— 后台认证，把首次登录延迟和配置错误提前暴露</li>
+ *   <li>{@link AuthSessionManager#restorePersistedToken} —— 有缓存就覆盖身份，跳过 authenticate</li>
+ *   <li>{@link AuthSessionManager#warmUpAsync} —— 没缓存时后台认证，把延迟和配置错误提前暴露</li>
  * </ol>
  */
 @Plugin(
@@ -63,9 +64,16 @@ public class ExternalAuthPlugin implements ZenithProxyPlugin {
                 LOG.warn("external auth is enabled but not usable yet: {}. "
                     + "The plugin will leave authentication to ZenithProxy until this is fixed.", problem);
             } else {
-                LOG.info("external auth: api={} username={} timeout={}s",
-                    AUTH.normalizedApiBaseUrl(), CONFIG.username, CONFIG.httpTimeoutSeconds);
+                // 顺序：先按配置对齐身份，再让恢复的 token 覆盖成真实档案名，最后才认证
                 AUTH.applyStartupIdentity();
+                AUTH.restorePersistedToken();
+                LOG.info("external auth: api={} username={} timeout={}s proxy={} tokenFile={}",
+                    AUTH.normalizedApiBaseUrl(), CONFIG.username, CONFIG.httpTimeoutSeconds,
+                    AUTH.proxyDescription(), CONFIG.persistToken ? "on" : "off");
+                final String proxyProblem = AUTH.proxyProblem();
+                if (proxyProblem != null) LOG.warn("external auth: {}", proxyProblem);
+                final String proxyWarning = AUTH.proxyWarning();
+                if (proxyWarning != null) LOG.warn("external auth: {}", proxyWarning);
                 AUTH.warmUpAsync();
             }
         } else {

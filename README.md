@@ -10,7 +10,7 @@
 
 ## 状态
 
-**0.2.0 — 可用。**
+**0.4.0 — bot 侧功能完成。**
 
 已完成：
 
@@ -23,16 +23,24 @@
 - ✅ outbound 改写 `ServerboundHelloPacket` 的 username，保证目标服 `hasJoined`
       查的是外部角色名
 - ✅ 失败原因区分「被服务端拒绝 / 认证服务器不可达 / 配置错误」
-- ✅ `extauth status | test | refresh | reset`
-- ✅ Yggdrasil 协议客户端单元测试（11 个，不联网、不依赖代理进程）
+- ✅ `extauth status | test | refresh | reload | reset`
+- ✅ 配置热重载（`extauth reload`），改完 JSON 不用重启代理
+- ✅ status 显示认证 / join 延迟与最后一次 join 时间
+- ✅ token 落盘（`plugins/config/external-auth-token.json`，0600），重启跳过 authenticate
+- ✅ 认证请求可走 ZenithProxy 的 `client.connectionProxy`（SOCKS5 / SOCKS4 / HTTP）
+- ✅ 33 个单元测试（不联网、不依赖代理进程；含 HTTP / SOCKS5 代理转发测试）
 - ✅ 已在真实 Drasl（4.0.1）+ 真实 1.21.4 online-mode 目标服上完成登录验证
       （`Online`，加密握手与 Drasl `join` 均通过）
 
-未做（按需再加）：
+### 范围
 
-- ⬜ 服务端侧：正版控制者与外部账号**并存**（需要 mixin，见 [design.md §4.4](docs/design.md)）
-- ⬜ token 落盘（当前仅内存：进程重启后多一次 HTTP，但不会有明文 token 文件）
-- ⬜ 认证请求不跟随 ZenithProxy 的 `client.connectionProxy`，需要能直连认证服务器
+本插件只负责 **代理 → 目标服务器** 这一条认证链路（bot 自己的登录）。
+你作为玩家登录代理（controller / spectator）仍然走 ZenithProxy 原有的 **Mojang `hasJoined`**，
+不受本插件影响，也不需要在本插件里配置。
+
+> 「让控制者也使用外置账号」已评估并**明确不做**：它需要 mixin 改写服务端侧的验证逻辑，
+> 而控制者继续使用正版账号已经能满足管理需求。分析保留在
+> [design.md §4.4 / §4.5](docs/design.md) 作为参考。
 
 设计见 [docs/design.md](docs/design.md)。
 
@@ -90,7 +98,7 @@ plugins download <你的 jar 发布地址>
 加载后日志里会出现：
 
 ```
-ZenithProxyExternalAuth 0.2.0 loading (MC 1.21.4)
+ZenithProxyExternalAuth 0.4.0 loading (MC 1.21.4)
 client codec 'external-auth' registered (priority 10, LOGIN: hello inbound + hello outbound)
 ZenithProxyExternalAuth loaded. config: plugins/config/external-auth.json
 ```
@@ -116,6 +124,8 @@ extauth status
   "clientToken": "",
   "httpTimeoutSeconds": 10,
   "autoRefreshToken": true,
+  "persistToken": true,
+  "useConnectionProxy": false,
   "logLoginPackets": true
 }
 ```
@@ -129,9 +139,61 @@ extauth status
 | `clientToken` | 可留空；留空时服务端生成，refresh 仍可用 |
 | `httpTimeoutSeconds` | join 在登录关键路径上，不宜过长（默认 10） |
 | `autoRefreshToken` | join 被 401/403 拒绝时 refresh / 重新认证并重试一次 |
+| `persistToken` | 把 accessToken 存到 `plugins/config/external-auth-token.json`（0600），重启时跳过 authenticate |
+| `useConnectionProxy` | 认证 HTTP 跟随 `client.connectionProxy`（还需在 `config.json` 里启用代理） |
 | `logLoginPackets` | 联调用，打印捕获到的 hello 包 |
 
 > 明文密码会落在 `plugins/config/external-auth.json`。请 `chmod 600`，并确保不要提交到仓库。
+
+### token 缓存文件
+
+`persistToken=true`（默认）时，认证成功后会把 token 写到
+`plugins/config/external-auth-token.json`，权限尽量设为 `0600`：
+
+```json
+{
+  "version": 1,
+  "apiBaseUrl": "https://drasl.example.com/authlib-injector",
+  "username": "directly",
+  "accessToken": "…",
+  "clientToken": "…",
+  "profileId": "e4b5463c-04dc-4bf3-b2c4-4fca100d8269",
+  "profileName": "directly",
+  "authenticatedAt": 1793430988403
+}
+```
+
+- 启动时如果 API 地址、认证用户名、显式 `clientToken` 都匹配，会直接恢复会话，**不再请求 authenticate**
+- token 被目标服拒绝时仍会走 refresh → 完整认证的兜底
+- 文件是明文 bearer token，拿到它等价于拿到该账号的 join 能力：
+  不想要就设 `persistToken=false`，或用 `extauth reset` 删除
+- 修改配置后 token 不匹配会自动丢弃，不需要手动删
+
+### 认证走代理
+
+如果机器必须通过代理才能访问认证服务器：
+
+```json
+// config.json
+"client": {
+  "connectionProxy": {
+    "enabled": true,
+    "type": "SOCKS5",
+    "host": "127.0.0.1",
+    "port": 7890
+  }
+}
+```
+
+```json
+// plugins/config/external-auth.json
+"useConnectionProxy": true
+```
+
+- 支持 `SOCKS5` / `SOCKS4` / `HTTP`，已用真实 HTTPS 认证服务器验证
+- 两个开关都打开才生效；缺一个会直连，并在启动日志里说明
+- **SOCKS 代理不支持用户名密码**（JDK 传输层限制）；需要认证请用 `HTTP` 代理
+- 代理只影响认证请求，不影响 bot 连目标服的连接（后者本来就走 `client.connectionProxy`）
 
 ### 会自动改写 `config.json`
 
@@ -148,6 +210,9 @@ extauth status
 `username` / `offlineUUID` 在 `authenticate` 成功后还会再被服务端返回的档案覆盖一次。
 **不需要手动改 `accountType`**；手动把它改回微软登录反而会让插件无法工作。
 
+改完这个文件后，在 Discord / 终端执行 `extauth reload` 即可生效，**不用重启代理**。
+reload 会丢弃已缓存的 token，并在后台按新配置重新认证。
+
 ---
 
 ## 命令
@@ -157,9 +222,10 @@ extauth status
 | `extauth status` | 配置、token 缓存、join 统计、最后一次错误。不发网络请求 |
 | `extauth test` | 强制重新认证，验证 API 地址与账号密码 |
 | `extauth refresh` | refresh token，失败则完整重新认证 |
+| `extauth reload` | 重新读取 `plugins/config/external-auth.json`，丢弃旧 token 并后台重新认证 |
 | `extauth reset` | 丢弃缓存，下次登录重新认证 |
 
-`test` / `refresh` 会访问外部认证服务器，异步执行，不阻塞命令线程。
+`test` / `refresh` 会访问外部认证服务器，异步执行，不阻塞命令线程；`reload` 在后台触发认证。
 
 ---
 
@@ -178,6 +244,11 @@ extauth status
 | `Failed to get profile and skin for uuid … Status code: 204` | **正常**：ZenithProxy 去 Mojang 查 bot 皮肤，外部账号当然查不到，不影响登录。可设 `server.updateServerIcon=false` 消除（Discord 头像/昵称同理） |
 | 登录后立刻被目标服踢：`Failed to verify username` | 目标服 `hasJoined` 查不到。检查 `username` 是否角色名；插件会在 hello 中自动改写为认证档案名 |
 | `AUTH_REQUIRED` 断开 | 插件未加载 / `enabled=false` / 配置不完整 |
+| 改了配置但行为没变 | 执行 `extauth reload`；再 `extauth status` 看 Problem 字段 |
+| `readable by other users; consider chmod 600` | token 文件权限过宽，`chmod 600 plugins/config/external-auth-token.json` |
+| `persisted token does not match current config, discarding` | 正常：API / 用户名 / clientToken 变了，旧 token 已删除并会重新认证 |
+| `useConnectionProxy=true but client.connectionProxy.enabled=false` | 两个开关都要开；见"认证走代理" |
+| 认证超时，但 `curl` 能通 | 检查代理是否支持 HTTPS CONNECT；SOCKS 代理不支持账号密码 |
 
 ---
 
@@ -185,7 +256,7 @@ extauth status
 
 ```bash
 ./gradlew build          # 编译 + 单元测试；jar 在 build/libs/
-./gradlew test           # 只跑 Yggdrasil 协议客户端测试
+./gradlew test           # 只跑单元测试
 ./gradlew run            # 带插件跑一个本地 ZenithProxy（生成 run/ 目录）
 ```
 

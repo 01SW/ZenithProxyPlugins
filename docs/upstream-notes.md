@@ -35,16 +35,19 @@
 | 离线 UUID 算法 | `UUID.nameUUIDFromBytes` | 插件用 `md5("OfflinePlayer:"+name)` 保持稳定 |
 | 启动顺序 | `Proxy.java:199` / `:201` | 插件初始化 → 保存 config → 连接；插件在 onLoad 里改 config 是安全窗口 |
 | 配置保存 | `Globals.java:179` `saveConfigAsync()` | `@Locked`，可以在任意线程调用，不会写坏 config.json |
-| 玩家验证 | `UserAuthTask.java:29` | 服务端侧 `hasJoined`，阶段二才碰 |
+| 连接代理配置 | `Config.java:667` `ConnectionProxy` | 认证请求可选走它（SOCKS5 / SOCKS4 / HTTP） |
+| 代理类型枚举 | `mcprotocollib` `ProxyInfo.Type` | 上游配置里的 `HTTP` / `SOCKS4` / `SOCKS5` |
+| HTTP 传输库 | `net.lenni0451.commons.httpclient:1.9.2` | ZenithProxy 已内置（`Authenticator` 同款），插件复用它做代理传输，不新增运行时依赖 |
+| 玩家验证 | `UserAuthTask.java:29` | 服务端侧 `hasJoined`；控制者外置**已明确不做**，仅作位置记录 |
 | 服务端 serverId | `ServerSession.java:143` | 恒返回 `""` |
-| sessionserver 地址写死 | `SessionServerApi.java:28` | 阶段二若要做分向路由，改这里 |
+| sessionserver 地址写死 | `SessionServerApi.java:28` | 客户端侧 `joinServer` 写死 Mojang；插件不碰它 |
 | `Api.baseUrl` 包私有 | `Api.java:14` | 子包访问不到，所以补丁必须自带 `requestTo()` |
 | 白名单按名字查 | `PlayerListsManager.java:106-114` | 三级回退，外部账号一律查不到 → 必须按 UUID 加 |
 | 聊天签名可用性 | `ChatCache.java:62` | 证书为 null 时返回 false，只打 warning，不会崩 |
 | 控制者登录发档案 | `SLoginFinishedOutgoingHandler.java:206` | 控制者看到的是 bot 的档案 |
 | mixin 失败处理 | `ProxyLaunchWrapper.java:53-55` + `SharedApplicationClassLoader.java:33-52` | `FailStrategy.THROW` + 醒目报错，不是静默 |
 
-> 0.2.0 实际编译/测试所用依赖：
+> 0.4.0 实际编译/测试所用依赖：
 > `com.zenith:ZenithProxy:1.21.4-SNAPSHOT`（`1.21.4-20261029.021704-61`）。
 > 上面的行号对应该发布物的 sources jar；与文档开头的 `084e5d78` 相比有少量漂移，
 > 以**类名 + 方法名**为准。
@@ -82,13 +85,15 @@ git diff --stat <old>..<new> -- \
 #   → 连一次服，应出现 "[hello] shouldAuthenticate=... externalAuth=takeover|passthrough"
 ```
 
-### 必须人工确认的三件事
+### 必须人工确认的几件事
 
 1. `CHelloHandler` 里 `joinServer` 的调用点是否还在、参数是否还是 `(uuid, accessToken, sharedSecret)`。
 2. `PacketCodecRegistries` 里内置 client codec 的优先级是否仍是 `0`——若上游抬高到 ≥ 10，
    我们需要相应调整（outbound 方向是**低优先级先执行**，语义相反，别搞混）。
 3. `CONFIG.authentication.offlineUUID` / `username` 是否仍被 `Authenticator` 的 OFFLINE 分支采用，
    以及 `ServerboundHelloPacket` 是否仍只有 `(username, profileId)` 两个字段。
+4. `CONFIG.client.connectionProxy` 的字段名、`ProxyInfo.Type` 的枚举值是否改变
+   （认证代理依赖它们；编译期会抓出签名变更，枚举改名不会）。
 
 ### 分支滚动
 

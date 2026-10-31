@@ -2,9 +2,13 @@ package ltd.ws01.zenithproxy.auth;
 
 import com.zenith.util.config.Config;
 import ltd.ws01.zenithproxy.ExternalAuthConfig;
+import ltd.ws01.zenithproxy.ExternalAuthConfigLoader;
 import ltd.ws01.zenithproxy.ExternalAuthPlugin;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -37,6 +41,10 @@ public final class AuthSessionManager {
     private volatile AuthSession session;
     private volatile long authenticatedAtMillis;
     private volatile long lastAuthAttemptMillis;
+    private volatile long lastAuthLatencyMillis;
+
+    private volatile long lastJoinAtMillis;
+    private volatile long lastJoinLatencyMillis;
 
     private volatile String lastError;
     private volatile long lastErrorAtMillis;
@@ -47,6 +55,8 @@ public final class AuthSessionManager {
 
     private volatile YggdrasilClient client;
     private volatile String clientKey;
+
+    private final TokenStore tokenStore = new TokenStore(TokenStore.defaultPath());
 
     // ------------------------------------------------------------------
     // 配置
@@ -68,7 +78,14 @@ public final class AuthSessionManager {
      * 让上游按原样报 {@code AUTH_REQUIRED}，比抛一个自己都看不懂的错误好。
      */
     public String configurationProblem() {
-        final ExternalAuthConfig config = config();
+        return configurationProblem(config());
+    }
+
+    /**
+     * 对任意配置实例做同样的校验（{@code extauth reload} 在覆盖字段之前用它预检，
+     * 避免一个笔误把当前可用的配置冲掉）。
+     */
+    static String configurationProblem(final ExternalAuthConfig config) {
         if (config == null) return "plugin config is not loaded";
         if (config.apiBaseUrl == null || config.apiBaseUrl.isBlank()) {
             return "apiBaseUrl is empty";
@@ -81,7 +98,7 @@ public final class AuthSessionManager {
         if (config.username == null || config.username.isBlank()) {
             return "username is empty";
         }
-        if (password() == null || password().isEmpty()) {
+        if (password(config) == null || password(config).isEmpty()) {
             return "password is empty (set config `password` or env " + PASSWORD_ENV + ")";
         }
         if (config.httpTimeoutSeconds < 1) {
@@ -101,7 +118,10 @@ public final class AuthSessionManager {
      * 密码：配置优先，其次环境变量。刻意不 trim 密码——前后空格可能是有意义的字符。
      */
     public String password() {
-        final ExternalAuthConfig config = config();
+        return password(config());
+    }
+
+    private static String password(final ExternalAuthConfig config) {
         if (config == null) return null;
         if (config.password != null && !config.password.isEmpty()) {
             return config.password;
@@ -170,11 +190,15 @@ public final class AuthSessionManager {
         final ExternalAuthConfig config = config();
         final String username = config.username;
         final String password = password();
+        final long startNanos = System.nanoTime();
         try {
             final AuthSession authenticated = client().authenticate(username, password, config.clientToken);
             store(authenticated);
             applyIdentity(authenticated);
-            LOG().info("external auth: authenticated as {} via {}", authenticated.describe(), client().getBaseUrl());
+            persistToken(authenticated);
+            this.lastAuthLatencyMillis = elapsedMillis(startNanos);
+            LOG().info("external auth: authenticated as {} via {} ({}ms)",
+                authenticated.describe(), client().getBaseUrl(), lastAuthLatencyMillis);
             return authenticated;
         } catch (final YggdrasilException e) {
             recordError(e);
@@ -188,6 +212,7 @@ public final class AuthSessionManager {
                 final AuthSession refreshed = client().refresh(current);
                 store(refreshed);
                 applyIdentity(refreshed);
+                persistToken(refreshed);
                 LOG().info("external auth: refreshed token for {}", refreshed.describe());
                 return refreshed;
             } catch (final YggdrasilException e) {
@@ -216,23 +241,120 @@ public final class AuthSessionManager {
             this.session = null;
             this.authenticatedAtMillis = 0L;
         }
+        tokenStore.delete();
+    }
+
+    /**
+     * 从 {@code plugins/config/<plugin_id>.json} 重新加载配置（{@code extauth reload}）。
+     *
+     * <p>加载后会丢弃已缓存的 token（账号 / 地址 / 密码可能都变了），
+     * 并立即按新配置应用身份、后台重新认证。配置不完整时只记录原因，
+     * 不影响代理继续运行。
+     */
+    public void reloadFromDisk() throws IOException {
+        final ExternalAuthConfig fresh = ExternalAuthConfigLoader.read(ExternalAuthConfigLoader.DEFAULT_PATH);
+        final ExternalAuthConfig current = config();
+        if (current == null) throw new IOException("plugin config is not loaded");
+        // 先校验再覆盖：写错一个字段不应该把当前可用的配置冲掉
+        final String problem = configurationProblem(fresh);
+        if (fresh.enabled && problem != null) {
+            throw new IOException("refusing to apply unusable config: " + problem);
+        }
+        ExternalAuthConfigLoader.copyInto(current, fresh);
+        invalidate();
+        if (!fresh.enabled) {
+            LOG().info("external auth: config reloaded, plugin disabled");
+            return;
+        }
+        LOG().info("external auth: config reloaded from {}", ExternalAuthConfigLoader.DEFAULT_PATH);
+        applyStartupIdentity();
+        warmUpAsync();
     }
 
     private YggdrasilClient client() throws YggdrasilException {
         final ExternalAuthConfig config = config();
-        final String key = config.apiBaseUrl + "|" + config.httpTimeoutSeconds;
+        final ProxySettings proxy = proxySettings();
+        final String key = config.apiBaseUrl + "|" + config.httpTimeoutSeconds
+            + "|" + (proxy == null ? "direct" : proxy.cacheKey());
         YggdrasilClient current = client;
         if (current != null && key.equals(clientKey)) return current;
         synchronized (authLock) {
             if (client != null && key.equals(clientKey)) return client;
             try {
-                client = new YggdrasilClient(config.apiBaseUrl, config.httpTimeoutSeconds);
+                client = new YggdrasilClient(config.apiBaseUrl, config.httpTimeoutSeconds, proxy);
                 clientKey = key;
                 return client;
             } catch (final IllegalArgumentException e) {
                 throw new YggdrasilException(-1, "InvalidConfig", e.getMessage(), e);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 连接代理
+    // ------------------------------------------------------------------
+
+    /**
+     * 认证请求应使用的代理；null = 直连。
+     *
+     * <p>只有插件配置 {@code useConnectionProxy=true} 且 ZenithProxy 的
+     * {@code client.connectionProxy.enabled=true} 时才生效。
+     */
+    public ProxySettings proxySettings() {
+        if (proxyProblem() != null) return null;
+        final ExternalAuthConfig config = config();
+        if (config == null || !config.useConnectionProxy) return null;
+        final var proxy = CONFIG.client.connectionProxy;
+        final ProxySettings.Type type = switch (proxy.type) {
+            case HTTP -> ProxySettings.Type.HTTP;
+            case SOCKS4 -> ProxySettings.Type.SOCKS4;
+            case SOCKS5 -> ProxySettings.Type.SOCKS5;
+        };
+        try {
+            return new ProxySettings(type, proxy.host.trim(), proxy.port,
+                blankToNull(proxy.user), blankToNull(proxy.password));
+        } catch (final IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * {@code useConnectionProxy} 已开启但代理不可用的原因；正常/未启用时为 null。
+     */
+    public String proxyProblem() {
+        final ExternalAuthConfig config = config();
+        if (config == null || !config.useConnectionProxy) return null;
+        final var proxy = CONFIG.client.connectionProxy;
+        if (!proxy.enabled) {
+            return "useConnectionProxy=true but client.connectionProxy.enabled=false; using direct connection";
+        }
+        if (proxy.host == null || proxy.host.isBlank() || proxy.port < 1 || proxy.port > 65535) {
+            return "client.connectionProxy has invalid host/port (" + proxy.host + ":" + proxy.port + "); using direct connection";
+        }
+        return null;
+    }
+
+    /**
+     * 代理配置能用、但存在限制的情况（用于启动时告警）。
+     */
+    public String proxyWarning() {
+        final ProxySettings proxy = proxySettings();
+        if (proxy != null && proxy.hasAuthentication()
+            && (proxy.type() == ProxySettings.Type.SOCKS4 || proxy.type() == ProxySettings.Type.SOCKS5)) {
+            return "SOCKS proxy authentication is not supported by the JDK transport; credentials will be ignored";
+        }
+        return null;
+    }
+
+    /** 状态展示：direct / HTTP host:port / SOCKS5 host:port。 */
+    public String proxyDescription() {
+        final ExternalAuthConfig config = config();
+        if (config == null) return "-";
+        if (!config.useConnectionProxy) return "direct";
+        final ProxySettings proxy = proxySettings();
+        if (proxy != null) return proxy.describe();
+        final String problem = proxyProblem();
+        return problem == null ? "direct" : "direct (" + problem + ")";
     }
 
     // ------------------------------------------------------------------
@@ -251,9 +373,11 @@ public final class AuthSessionManager {
     public void join(final AuthSession authSession, final String serverId) throws YggdrasilException {
         joinAttempts.incrementAndGet();
         try {
+            final long startNanos = System.nanoTime();
             final AuthSession current = authSession == null ? getOrAuthenticate() : authSession;
             try {
                 client().join(current, serverId);
+                recordJoinSuccess(startNanos);
                 return;
             } catch (final YggdrasilException first) {
                 if (!first.isAuthRejected() || !autoRefreshToken()) throw first;
@@ -261,6 +385,7 @@ public final class AuthSessionManager {
             }
             final AuthSession renewed = renew(current);
             client().join(renewed, serverId);
+            recordJoinSuccess(startNanos);
         } catch (final YggdrasilException e) {
             joinFailures.incrementAndGet();
             recordError(e);
@@ -268,9 +393,87 @@ public final class AuthSessionManager {
         }
     }
 
+    private void recordJoinSuccess(final long startNanos) {
+        this.lastJoinAtMillis = System.currentTimeMillis();
+        this.lastJoinLatencyMillis = elapsedMillis(startNanos);
+    }
+
+    private static long elapsedMillis(final long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000L;
+    }
+
     private boolean autoRefreshToken() {
         final ExternalAuthConfig config = config();
         return config != null && config.autoRefreshToken;
+    }
+
+    // ------------------------------------------------------------------
+    // token 落盘
+    // ------------------------------------------------------------------
+
+    /**
+     * 启动时恢复上次的 accessToken，跳过 authenticate。
+     *
+     * <p>只有配置完整（能 refresh / 重新认证）时才恢复；文件名、API 地址、
+     * 认证用户名或显式 clientToken 不匹配都会丢弃缓存，避免拿错账号的 token。
+     */
+    public void restorePersistedToken() {
+        final ExternalAuthConfig config = config();
+        if (config == null || !config.persistToken || !config.enabled) return;
+        if (configurationProblem() != null) return;
+        final String normalized = normalizedApiBaseUrl();
+        if (normalized == null) return;
+        try {
+            final Optional<TokenStore.PersistedToken> loaded = tokenStore.load();
+            if (loaded.isEmpty()) return;
+            final TokenStore.PersistedToken token = loaded.get();
+            final boolean clientTokenMismatch = config.clientToken != null && !config.clientToken.isBlank()
+                && !config.clientToken.equals(token.clientToken());
+            if (!normalized.equals(token.apiBaseUrl())
+                || !Objects.equals(config.username, token.username())
+                || clientTokenMismatch) {
+                LOG().info("external auth: persisted token does not match current config, discarding");
+                tokenStore.delete();
+                return;
+            }
+            final AuthSession restored = token.toSession();
+            synchronized (authLock) {
+                this.session = restored;
+                this.authenticatedAtMillis = token.authenticatedAtMillis() > 0
+                    ? token.authenticatedAtMillis()
+                    : System.currentTimeMillis();
+            }
+            applyIdentity(restored);
+            LOG().info("external auth: restored persisted token for {} from {}", restored.describe(), tokenStore.path());
+            if (tokenStore.hasInsecurePermissions()) {
+                LOG().warn("external auth: {} is readable by other users; consider `chmod 600`", tokenStore.path());
+            }
+        } catch (final IOException e) {
+            LOG().warn("external auth: failed to restore persisted token ({}), discarding", e.getMessage());
+            tokenStore.delete();
+        }
+    }
+
+    private void persistToken(final AuthSession session) {
+        final ExternalAuthConfig config = config();
+        if (config == null || !config.persistToken) return;
+        final String normalized = normalizedApiBaseUrl();
+        if (normalized == null) return;
+        try {
+            tokenStore.save(new TokenStore.PersistedToken(
+                normalized,
+                config.username,
+                session.accessToken(),
+                session.clientToken(),
+                session.profileId(),
+                session.profileName(),
+                authenticatedAtMillis > 0 ? authenticatedAtMillis : System.currentTimeMillis()));
+            if (tokenStore.hasInsecurePermissions()) {
+                LOG().warn("external auth: {} is readable by other users; consider `chmod 600`", tokenStore.path());
+            }
+        } catch (final IOException e) {
+            LOG().warn("external auth: failed to persist token: {}", e.getMessage());
+        }
     }
 
     // ------------------------------------------------------------------
@@ -331,6 +534,10 @@ public final class AuthSessionManager {
         if (changed) saveConfigAsync();
     }
 
+    private static String blankToNull(final String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
     /**
      * 官方离线 UUID 算法：{@code md5("OfflinePlayer:" + name)} 的 v3 UUID。
      */
@@ -373,9 +580,12 @@ public final class AuthSessionManager {
         UUID profileId,
         long authenticatedAtMillis,
         long lastAuthAttemptMillis,
+        long lastAuthLatencyMillis,
         long authCount,
         long joinAttempts,
         long joinFailures,
+        long lastJoinAtMillis,
+        long lastJoinLatencyMillis,
         String lastError,
         long lastErrorAtMillis
     ) {}
@@ -393,9 +603,12 @@ public final class AuthSessionManager {
             current == null ? null : current.profileId(),
             authenticatedAtMillis,
             lastAuthAttemptMillis,
+            lastAuthLatencyMillis,
             authCount.get(),
             joinAttempts.get(),
             joinFailures.get(),
+            lastJoinAtMillis,
+            lastJoinLatencyMillis,
             lastError,
             lastErrorAtMillis
         );
