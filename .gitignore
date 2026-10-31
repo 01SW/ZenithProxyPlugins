@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IntelliJ / IDE
+.idea/
+*.iml
+out/
+
+# ./gradlew run 会在仓库根生成 run/，内含 ZenithProxy 配置、认证缓存与插件配置
+/run/
+/log/
+
+# 本地凭证，绝不入库
+/*.json*
+config.json
+mc_auth_cache.json
+*.tmp
+*.log
+
+# OS
+.DS_Store

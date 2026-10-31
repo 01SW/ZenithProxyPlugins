@@ -1,0 +1,252 @@
+# 设计
+
+> 上游基线：`rfresh2/ZenithProxy`，分支 `1.21.4`，提交 `084e5d78`（该分支的默认 HEAD）。
+> 文中行号对应此次提交，上游变动后可能漂移，核对方法见 [upstream-notes.md](upstream-notes.md)。
+
+---
+
+## 1. 两条链路
+
+ZenithProxy 把「玩家 / 代理 / 目标服」串成两条独立的认证链路，**方向相反，查的服务器也相反**：
+
+```
+玩家客户端  <---->  [代理服务端 Proxy Server]  <---->  [代理客户端 Proxy Client]  <---->  目标 MC 服务器
+                    (ServerSession)                    (ClientSession)
+                          ▲                                    ▲
+                          │                                    │
+               hasJoined  │                                    │  joinServer
+                          │                                    │
+                     Mojang 或外部                       外部认证服务器
+```
+
+| 方法 | 唯一调用点 | 方向 | 该查谁 |
+|---|---|---|---|
+| `joinServer(...)` | `CHelloHandler.java:44` | 代理 → 目标服 | **外部认证服务器** |
+| `hasJoined(...)` | `UserAuthTask.java:29` | 玩家 → 代理 | Mojang（正版控制者） |
+
+两个方法**共用同一个单例** `SessionServerApi.INSTANCE`，而地址在构造器里写死（`:28`）。
+
+这就推翻了「改一个 baseUrl 通吃」的想法：指向外部服务器后，正版控制者连代理时会被拿去问外部服务器，
+查无此人 → `Failed to verify username.`
+
+> **结论：两个方向必须分开路由。** 好在两个方法各只有一个调用点，分向路由不需要改任何调用方。
+
+---
+
+## 2. 为什么在 codec 层拦截
+
+ZenithProxy 的网络包全部经过一个可插拔的 codec 链。`CodecRegistry.handleInbound()`：
+
+```java
+for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
+    if (p == null) break;                   // ★ 返回 null 即短路，后续 codec 不再执行
+    if (codec.getActivePredicate().test(session))
+        p = codec.handleInbound(p, session);
+}
+```
+
+内置 client codec 的 `priority = 0`（`PacketCodecRegistries.java:99-100`），在 LOGIN 状态挂着 `CHelloHandler`。
+
+所以只要注册一个 `priority > 0` 的 client codec，处理完 `ClientboundHelloPacket` 后**返回 `null`**，
+内置的 Mojang join 就永远不会执行——**零核心 diff**。
+
+### 两个容易踩的点
+
+1. **不要**给自己的 codec 设 `allowUnhandledInbound(false)`。
+   这会把 LOGIN 阶段所有你没有注册 handler 的包（压缩、LoginFinished、cookie）全部吞掉。
+   Builder 默认是 `true`，除非你显式改成 `false`，否则不会出问题。
+2. **探针阶段必须返回原包**，不能返回 `null`。当前 `HelloProbeHandler` 就是返回 `packet` 放行的。
+
+### 可以直接复用的上游工具
+
+| 能力 | 复用点 |
+|---|---|
+| 生成 AES secret | `SessionServerApi.INSTANCE.generateClientKey()`（public） |
+| 算 serverId hash | `SessionServerApi.INSTANCE.getSharedSecret(...)`（public） |
+| HTTP 骨架 | `com.zenith.feature.api.Api`（public abstract，构造器收 baseUrl） |
+| 加密启用 | `ClientSession.enableEncryption(key)` |
+| 线程池 | `Globals.EXECUTOR` |
+
+唯一不能复用、必须自己实现的是 `joinServer()` 里那个写死的 URL 和它背后的请求逻辑。
+
+---
+
+## 3. 目标架构
+
+```
+ExternalAuthPlugin
+├── ExternalAuthConfig            配置（plugins/config/external-auth.json）
+├── ExternalAuthModule            enabledSetting() 恒 true；注册 codec
+│   └── PacketHandlerCodec        id="external-auth", priority=10, LOGIN
+│       └── HelloHandler          ★ 待实现：接管认证
+├── YggdrasilClient               ★ 待实现：authenticate / join / hasJoined
+└── ExternalAuthCommand           extauth status
+```
+
+### HelloHandler 的目标逻辑
+
+```java
+public ClientboundHelloPacket apply(ClientboundHelloPacket p, ClientSession session) {
+    // 1. 离线目标服：原样放行，交回内置 CHelloHandler
+    //    （accountType=OFFLINE 时它会正常完成密钥交换，见 CHelloHandler:52-55）
+    if (!p.isShouldAuthenticate()) return p;
+
+    // 2. 需要认证：自己接管
+    SecretKey key = SessionServerApi.INSTANCE.generateClientKey();
+    EXECUTOR.execute(() -> {
+        try {
+            String sharedSecret = SessionServerApi.INSTANCE
+                .getSharedSecret(p.getServerId(), p.getPublicKey(), key);
+            yggdrasil.join(profileUuid, accessToken, sharedSecret);
+            session.send(new ServerboundKeyPacket(p.getPublicKey(), key, p.getChallenge()),
+                         f -> session.enableEncryption(key));
+        } catch (Exception e) {
+            session.disconnect("External auth failed: " + e.getMessage(), e);
+        }
+    });
+    return null;   // ★ 短路内置 handler
+}
+```
+
+> **不要自己重写离线分支**。上游 `CHelloHandler:23-27` 在 `shouldAuthenticate=false` 时能正常走完，
+> 重复实现只会多一处出 bug 的地方。
+
+### 身份如何对上
+
+`Authenticator.login()` 在 `accountType == OFFLINE` 时（`:60-66`）用
+`CONFIG.authentication.offlineUUID`（为空则随机）+ `CONFIG.authentication.username` 构造 profile，
+而且**不发任何网络请求**。所以插件在 `onLoad()` 里把这两项写成外部服务器的账号值即可，
+登录时会直接采用。
+
+> 注意：真正连上目标服后，`CLoginFinishedHandler.java:17` 会用**目标服返回的档案**覆盖
+> `CACHE.getProfileCache()`，所以最终显示的是目标服认定你的那个身份。写 `offlineUUID`
+> 是为了保证登录完成前的一致性，不是外观的决定因素。
+
+---
+
+## 4. 关键决策
+
+### 4.1 做插件，不改核心
+
+| | **插件（选定）** | 改核心 |
+|---|---|---|
+| 上游文件改动 | **0** | 3~4 |
+| merge 冲突 | **0** | 持续 |
+| 升级方式 | 什么都不用做 | 重新 rebase + 重新发布 artifact |
+
+`Authenticator` 是认证相关里最活跃的文件（55 次提交，最近 2026-08）。
+把改动放在稳定的地方（codec 链 / `CHelloHandler`，15 次提交、2025-04 后没动过），
+把活跃的地方留给上游。
+
+### 4.2 泛化到 Yggdrasil，而不是写死 Drasl
+
+Drasl、Blessing Skin、LittleSkin、Elysium 走的是**同一套** Yggdrasil / authlib-injector 接口。
+把 base URL 和账号做成配置项，成本几乎为零，换服务端时不用重写。
+
+> 不叫 `ZenithProxyYggdrasil` 的原因：ZenithProxy 内置认证**本身就是** Yggdrasil/Mojang 协议，
+> 用协议名无法区分「内置」和「新增」。真正的差异点是**认证源在外部**。
+
+### 4.3 模块恒为启用，不接配置开关
+
+codec 是在 `Module#enable()` 里注册的（`Module.java:76-81`），而 `registerModule` 会立刻
+`syncEnabledFromConfig()` → `enabledSetting()`。
+
+**模块一旦被禁用，codec 就不会注册，外置登录会"静默消失"**，现象是登录时被 `AUTH_REQUIRED`
+断开——和账号密码错误长得完全不一样，极难排查。
+
+所以 `ExternalAuthModule.enabledSetting()` 直接 `return true`，开关只放在配置字段里供逻辑判断，
+不参与模块启停。
+
+### 4.4 如果将来要做服务端侧（正版 + 外置并存），用 mixin 而不是核心补丁
+
+给 `SessionServerApi` 加「按方向路由的 baseUrl」看起来只是 30 行，但它有一个隐藏成本：
+
+> 插件模板依赖的是**已发布**的 `com.zenith:ZenithProxy:<mc>-SNAPSHOT`。
+> 你改了核心，已发布的 artifact 里没有新方法，**插件对着它编译不过**。
+
+必须 `publishToMavenLocal` 或自建仓库发布一份改过的核心。后果是**每次上游升级都要重新发布核心 artifact**，
+插件才能编译——把「插件跟上游走」变成了「一整套自定义构建管线」。
+
+而 mixin 失败并不静默：`ProxyLaunchWrapper.java:53-55` 设了 `FailStrategy.THROW`，
+失败时 `SharedApplicationClassLoader.disableTransformers()` 会发 Discord embed，
+标题就是 **"Plugin Mixin Failure"**，并禁用插件。
+
+**所以：核心零 diff + 插件 mixin > 核心补丁。**
+
+### 4.5 服务端侧回退必须按状态码判断，不能按「查不到」
+
+⚠️ 这是唯一一个会变成安全问题的细节。
+
+`SessionServerApi.hasJoined()` 对**任何**失败都返回 `Optional.empty()`：
+
+```java
+if (response.statusCode() != 200) { ... return Optional.empty(); }  // :73-80  含 5xx / 429
+} catch (Exception e) { ... return Optional.empty(); }              // :82-85  含超时
+```
+
+「Mojang 挂了 / 被限流」和「查无此人」在代码里是同一个值。
+
+如果按「Mojang 查不到就去问外部服务器」实现回退，那么 **Mojang 一抖动，所有人都会回退到外部服务器**——
+这时在外部服务器注册了同名账号的人，就能顶替正版玩家。
+
+正确做法：**404 / 403 才回退**，超时 / 5xx / 429 直接拒绝并重试。
+代码里专门有 `body.startsWith("<!DOCTYPE html>")` 判限流的分支（`:48`、`:74`），
+说明 Mojang 限流是常态而非理论风险。
+
+---
+
+## 5. 实施计划
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| 0 | 确认目标服是 online-mode + authlib-injector，还是 offline-mode | 待确认 |
+| 1 | curl 打通外部认证三条链路（见 [yggdrasil.md](yggdrasil.md)） | 待做 |
+| 2 | **spike**：插件能加载 + 打出捕获的 hello 包 | ✅ 本仓库 0.1.0 |
+| 3 | Yggdrasil 客户端：authenticate + token 缓存 | 待做 |
+| 4 | HelloHandler 接管认证 + codec 短路 | 待做 |
+| 5 | 白名单按 UUID 加、错误提示、重连行为验证 | 待做 |
+
+> 步骤 0 最关键：如果目标服是 **offline-mode**，`accountType=OFFLINE` + 填个名字就能直接进，
+> 本插件完全不需要。
+
+---
+
+## 6. 已知风险
+
+### 6.1 重连（最容易漏）
+
+ZenithProxy 的 `AutoReconnect` 会让 bot 反复重连，而**每次重连都会走一遍 hello**：
+
+- AES secret 每次新生成 → `serverId` hash 每次都不同 → **每次重连都必须重新 join**
+- 所以不能「启动时 join 一次就完事」，必须挂在每次 hello 上
+- token 要在启动时认证一次并缓存，只在被拒（403）时才 refresh
+- join 失败必须区分「token 问题」和「外部服务器不可达」，否则现象是「每次重连都失败」，
+  和普通网络断线混在一起无法定位
+
+### 6.2 token 过期
+
+Drasl 默认 `TokenExpireSec = 0`，token 到 2038 年才过期。
+**首版可以不做 refresh**，等真出现 403 再加，能少写 40 行。
+但如果目标部署改了 `TokenStaleSec`，`join` 走 `StalePolicyDeny`，被判 stale 会直接 403。
+
+### 6.3 白名单
+
+- 控制者（正版）用 `whitelist add <名字>` 即可，Mojang 查得到
+- 外部账号**必须按 UUID 加**：`PlayerList.add(username)` 会走
+  `getProfileFromUsername` → `MojangApi` → `CraftheadApi` → `MCCompanionApi`
+  （`PlayerListsManager.java:111-114`），三级都查不到外部账号；
+  更糟的是**若有同名 Mojang 账号，会写入错误 UUID**，之后永远连不上
+- bot 自己的外部账号**不需要**进白名单——白名单管的是「谁能连进代理」，bot 是代理自己的客户端
+
+### 6.4 OFFLINE 的副作用
+
+- 跳过自动加白名单（`Proxy.java:641` 的条件里有 `!= OFFLINE`）
+- 没有 player certificates → 聊天无签名，目标服须 `enforce-secure-profile=false`
+- 控制者客户端可能看到默认皮肤（正版客户端验不了外部服务器的纹理签名）
+- 一条 "Offline accounts will not receive user support" 噪音日志
+
+### 6.5 不要给客户端装 authlib-injector
+
+外部认证发生在 ZenithProxy 内部，与你的客户端无关。
+装了反而会让客户端去查外部服务器，而代理问的是 Mojang → 登不进。
+只有「用外部账号控制代理」那一步才需要。
