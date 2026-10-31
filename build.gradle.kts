@@ -19,8 +19,9 @@ zenithProxyPlugin {
             "MAVEN_GROUP" to project.group.toString(),
         )
     }
-    // minimum java version supported by users of this plugin
-    javaReleaseVersion = JavaLanguageVersion.of(21)
+    // ZenithProxy 26.3.0 requires Java 25; the plugin must match its class-file
+    // level to compile against the proxy jar.
+    javaReleaseVersion = JavaLanguageVersion.of(25)
     runTaskMixinLauncher = true
 }
 

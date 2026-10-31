@@ -1,0 +1,41 @@
+services:
+  zenithproxy:
+    build:
+      context: .
+      args:
+        ZENITH_VERSION: "3.8.0"
+        ZENITH_MC_VERSION: "26.3.0"
+    image: ws01/zenithproxy-external-auth:26.3
+    ports:
+      - "25565:25565"
+    volumes:
+      # Persistent runtime directory: config.json, plugins/config/token/logs...
+      - zenithproxy:/opt/ZenithProxy
+    environment:
+      # ---- target server (the entrypoint maps these to config.json) ----
+      MC_SERVER_ADDRESS: "${MC_SERVER_ADDRESS:-10.0.0.13}"
+      MC_SERVER_PORT: "${MC_SERVER_PORT:-25565}"
+      MC_AUTO_CONNECT: "${MC_AUTO_CONNECT:-true}"
+
+      # ---- external auth (ZenithProxyExternalAuth) ----
+      ZP_EXT_AUTH_API_URL: "${ZP_EXT_AUTH_API_URL:-https://login.example.com/authlib-injector}"
+      ZP_EXT_AUTH_USERNAME: "${ZP_EXT_AUTH_USERNAME:-Alice}"
+      # Required: put it in .env, never in this file.
+      ZP_EXT_AUTH_PASSWORD: "${ZP_EXT_AUTH_PASSWORD:?set ZP_EXT_AUTH_PASSWORD in .env}"
+      ZP_EXT_AUTH_PERSIST_TOKEN: "true"
+
+      # ---- optional Discord bot (leave token empty for headless) ----
+      ZENITH_DISCORD_TOKEN: "${ZENITH_DISCORD_TOKEN:-}"
+      ZENITH_DISCORD_CHANNEL_ID: "${ZENITH_DISCORD_CHANNEL_ID:-}"
+      ZENITH_DISCORD_ROLE_ID: "${ZENITH_DISCORD_ROLE_ID:-}"
+
+      # ---- optional: follow upstream ZenithProxy builds on the same MC channel ----
+      # ZP_AUTO_UPDATE: "true"
+
+    stdin_open: true
+    tty: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  zenithproxy:

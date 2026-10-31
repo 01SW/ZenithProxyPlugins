@@ -1,0 +1,9 @@
+{
+  "auto_update": false,
+  "auto_update_launcher": false,
+  "release_channel": "java.@ZENITH_MC_VERSION@",
+  "version": "@ZENITH_VERSION@+java.@ZENITH_MC_VERSION@",
+  "local_version": "@ZENITH_VERSION@+java.@ZENITH_MC_VERSION@",
+  "repo_owner": "rfresh2",
+  "repo_name": "ZenithProxy"
+}

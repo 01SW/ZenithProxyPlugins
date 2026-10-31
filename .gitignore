@@ -21,6 +21,8 @@ config.json
 mc_auth_cache.json
 *.tmp
 *.log
+.env
+.research/
 
 # OS
 .DS_Store

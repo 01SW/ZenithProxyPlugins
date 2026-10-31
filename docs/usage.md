@@ -9,8 +9,8 @@
 
 | 条件 | 说明 |
 |---|---|
-| ZenithProxy **java 通道** | native `linux` 版本不能加载插件。用 `channel set java 1.21.4` 或 java 发布包 |
-| MC 版本匹配 | 插件编译时声明 `mcVersions = {1.21.4}`；版本不一致会被跳过（日志 `incompatible MC version`） |
+| ZenithProxy **java 通道** | native `linux` 版本不能加载插件。用 `channel set java 26.3.0` 或 java 发布包 |
+| MC 版本匹配 | 插件编译时声明 `mcVersions = {26.3.0}`；版本不一致会被跳过（日志 `incompatible MC version`） |
 | 目标服使用 authlib-injector | 目标服是 online-mode + 外置认证服务器；**offline-mode 服不需要本插件** |
 | 能访问认证服务器 | 除非通过代理（见 §7） |
 | 一个角色 | 多角色 Drasl 账户必须用**角色名**登录 |
@@ -251,51 +251,33 @@ plugins/config/external-auth-token.json
 
 ## 9. Docker 部署
 
-插件本身不提供镜像，下面是通用做法。**镜像必须是 java 通道 + 对应 MC 版本**。
+> **普通用户只需要运行镜像**：直接看
+> **[docs/docker-user.md](docker-user.md)**（填参数、`docker run` / compose、排错）。
+> 本节和 [docs/docker.md](docker.md) 面向构建/维护。
 
-### 9.1 目录结构
+仓库自带 `Dockerfile` / `docker-compose.yml`，构建出的镜像**已经包含 ZenithProxy 本体和本插件**，
+不需要手动下载代理或往 `plugins/` 放 jar。快速开始：
 
-```
-data/
-├── config.json                       # 目标服配置（client.server / autoConnect）
-└── plugins/
-    ├── ZenithProxyExternalAuth-0.5.0.jar
-    └── config/
-        ├── external-auth.json        # 可来自 examples/external-auth.json
-        └── external-auth-token.json  # 运行后生成，放 volume 持久化
-```
-
-### 9.2 docker compose 示例
-
-```yaml
-services:
-  zenithproxy:
-    image: your-registry/zenithproxy:java-1.21.4
-    environment:
-      ZP_EXT_AUTH_API_URL: "https://login.example.com/authlib-injector"
-      ZP_EXT_AUTH_USERNAME: "Alice"
-      ZP_EXT_AUTH_PASSWORD: "${DRASL_PASSWORD}"   # 不要写死在 compose 里
-      ZP_EXT_AUTH_PERSIST_TOKEN: "true"
-      # 可选：
-      # ZP_EXT_AUTH_HTTP_TIMEOUT_SECONDS: "10"
-      # ZP_EXT_AUTH_LOG_LOGIN_PACKETS: "false"
-    volumes:
-      - ./data/plugins:/app/plugins
-      - ./data/config.json:/app/config.json
-    restart: unless-stopped
+```bash
+cp .env.example .env
+# 编辑 .env：目标服、外置认证地址、角色名、密码
+docker compose up -d --build
+docker compose logs -f
 ```
 
-> `/app` 只是示例路径，按你的镜像实际工作目录调整。
-> `config.json` 里的目标服地址、`autoConnect` 仍需配置；也可以启动后通过
-> `connect` 命令登录。
+默认使用 named volume 持久化 `/opt/ZenithProxy`（`config.json`、`plugins/`、token、日志），
+`ZP_EXT_AUTH_*` 环境变量直接生效；目标服可以用 `MC_SERVER_ADDRESS` / `MC_SERVER_PORT` /
+`MC_AUTO_CONNECT`（镜像会转成对应的 `ZENITH_CONFIG_*`），也可以直接写后者。
 
-### 9.3 注意事项
+完整说明见 **[docs/docker.md](docker.md)**：
 
-- `plugins/config/` 必须在 volume 中，否则每次重建容器都要重新认证
-- token 文件权限是 0600，volume 的宿主 UID/GID 要与容器运行用户一致，否则可能无法写入
-- 密码通过环境变量 / Docker secret 注入，不要打进镜像
-- 修改环境变量后需要重启容器；只改 JSON 可以 `extauth reload`
-- 同步/备份 volume 时注意里面包含明文 token
+- 镜像内容与设计取舍（为什么保留官方 launcher、为什么默认关闭自动更新）
+- bind mount / named volume / entrypoint 的补文件行为
+- 升级插件与 ZenithProxy 本体、构建参数与多架构
+- 容器场景的排错表
+
+> 镜像固定 `java` 通道和一个 ZenithProxy 版本（默认 `3.8.0+java.26.3.0`）。
+> 需要跟随上游更新时再设置 `ZP_AUTO_UPDATE=true`，并自行承担插件兼容性风险。
 
 ---
 

@@ -3,7 +3,9 @@
 本插件依赖 ZenithProxy 的内部 API（`com.zenith.*`），这些不是稳定契约。
 本文记录**我们依赖了哪些位置**，以及**上游升级时要重新核对什么**。
 
-> 基线：`rfresh2/ZenithProxy`，分支 `1.21.4`，提交 `084e5d78`（2026-10-28，该分支 HEAD）。
+> 基线：`rfresh2/ZenithProxy`，分支 `26.3.0`，提交 `9b97eeb`（2026-10-31，该分支 HEAD）。
+> 0.5.0 时代的行号来自 1.21.4 的 `084e5d78`；26.3.0 以**类名 + 方法名**为准，
+> 0.6.0 已在该分支的发布物上编译、加载并注册 codec。
 > 复核方法：
 > ```bash
 > git clone https://github.com/rfresh2/ZenithProxy.git
@@ -47,10 +49,15 @@
 | 控制者登录发档案 | `SLoginFinishedOutgoingHandler.java:206` | 控制者看到的是 bot 的档案 |
 | mixin 失败处理 | `ProxyLaunchWrapper.java:53-55` + `SharedApplicationClassLoader.java:33-52` | `FailStrategy.THROW` + 醒目报错，不是静默 |
 
-> 0.5.0 实际编译/测试所用依赖：
-> `com.zenith:ZenithProxy:1.21.4-SNAPSHOT`（`1.21.4-20261029.021704-61`）。
+> 0.6.0 实际编译/测试所用依赖：
+> `com.zenith:ZenithProxy:26.3.0-SNAPSHOT`（`26.3.0-20261029.021448-4`）。
 > 上面的行号对应该发布物的 sources jar；与文档开头的 `084e5d78` 相比有少量漂移，
 > 以**类名 + 方法名**为准。
+>
+> Docker 镜像固定的运行时版本是 `3.8.0+java.26.3.0`（见 `Dockerfile` 的
+> `ZENITH_VERSION` / `ZENITH_MC_VERSION`）；0.6.0 插件已在它上面完成加载和 codec 注册验证。
+> 26.3.0 真实目标服的登录仍建议在部署环境实机确认。
+> 升级镜像的上游版本时要重新跑本节/第 2 节的核对清单。
 
 ---
 
@@ -117,7 +124,7 @@ git diff --stat <old>..<new> -- \
 | `codec id` | 全局唯一 | 重复注册被静默忽略（`CodecRegistry.register` 按 id 去重） |
 | `codec priority` | 必须 `> 0` 才能排在内置之前 | 拦截不生效，Mojang join 照常执行 |
 
-> ⚠️ 别把代理核心的版本格式（`3.8.0+java.1.21.4`）套到插件上。
+> ⚠️ 别把代理核心的版本格式（`3.8.0+java.26.3.0`）套到插件上。
 > `X.Y.Z+channel` 是**代理自动更新器**的要求（`RestAutoUpdater.java:82`），与插件无关，
 > 插件用带 `+` 的版本会直接加载失败。
 

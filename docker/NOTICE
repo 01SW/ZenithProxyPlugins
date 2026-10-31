@@ -1,0 +1,22 @@
+ZenithProxy + ZenithProxyExternalAuth
+=====================================
+
+This image contains two AGPL-3.0 works:
+
+1. ZenithProxy
+   Copyright rfresh2 and contributors
+   https://github.com/rfresh2/ZenithProxy
+   Source for the exact release is available at:
+   https://github.com/rfresh2/ZenithProxy/releases
+
+2. ZenithProxyExternalAuth
+   Copyright ws01 and contributors
+   https://git.ws01.ltd/ws01/ZenithProxyExternalAuth
+   The plugin jar is built from this repository during `docker build`.
+
+The launcher binary is the official `launcher-v3` Alpine build published by
+the ZenithProxy project and is redistributed unmodified.
+
+License text: /opt/zenith/LICENSE (AGPL-3.0).
+If you redistribute this image, keep this notice and make the corresponding
+source available as required by the AGPL.
