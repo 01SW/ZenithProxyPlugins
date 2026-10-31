@@ -25,9 +25,16 @@
 | 离线分支正常路径 | `CHelloHandler.java:52-55` | `shouldAuthenticate=false` 时上游能自己处理，我们放行 |
 | 目标服档案回写 | `CLoginFinishedHandler.java:17` | 覆盖 `ProfileCache`，决定最终显示身份 |
 | codec 短路语义 | `CodecRegistry.java:62` `handleInbound()` | 返回 `null` 即 break，是零 diff 的理论基础 |
+| codec outbound 顺序 | `CodecRegistry.java:75` `handleOutgoing()` | **低优先级先执行**，我们的 10 排在最后，改写 hello 才不会被覆盖 |
 | 内置 client codec 优先级 | `PacketCodecRegistries.java:99-100` | `priority = 0`，我们必须 `> 0` |
 | 模块注册 codec | `Module.java:44` / `:76-81` | `registerClientPacketHandlerCodec()` 在 `enable()` 里注册 |
-| 模块启停 | `Module.java:130` | `syncEnabledFromConfig()` → `enabledSetting()` |
+| 模块启停 | `Module.java:129` | `syncEnabledFromConfig()` → `enabledSetting()` |
+| hello 名称来源 | `ClientSession.java:197` `send(new ServerboundHelloPacket(...))` | 名字来自 `MinecraftProtocol` 的 profile，即 `logIn()` 时的 config |
+| 重连重建协议 | `Proxy.java:473` `connect()` → `logIn()` | 每次重连都会重新构造 profile，改 config 才对下一次生效 |
+| 离线身份 | `Authenticator.java:60-66` | `offlineUUID`（为空则随机）+ `username`，不发网络请求 |
+| 离线 UUID 算法 | `UUID.nameUUIDFromBytes` | 插件用 `md5("OfflinePlayer:"+name)` 保持稳定 |
+| 启动顺序 | `Proxy.java:199` / `:201` | 插件初始化 → 保存 config → 连接；插件在 onLoad 里改 config 是安全窗口 |
+| 配置保存 | `Globals.java:179` `saveConfigAsync()` | `@Locked`，可以在任意线程调用，不会写坏 config.json |
 | 玩家验证 | `UserAuthTask.java:29` | 服务端侧 `hasJoined`，阶段二才碰 |
 | 服务端 serverId | `ServerSession.java:143` | 恒返回 `""` |
 | sessionserver 地址写死 | `SessionServerApi.java:28` | 阶段二若要做分向路由，改这里 |
@@ -36,6 +43,11 @@
 | 聊天签名可用性 | `ChatCache.java:62` | 证书为 null 时返回 false，只打 warning，不会崩 |
 | 控制者登录发档案 | `SLoginFinishedOutgoingHandler.java:206` | 控制者看到的是 bot 的档案 |
 | mixin 失败处理 | `ProxyLaunchWrapper.java:53-55` + `SharedApplicationClassLoader.java:33-52` | `FailStrategy.THROW` + 醒目报错，不是静默 |
+
+> 0.2.0 实际编译/测试所用依赖：
+> `com.zenith:ZenithProxy:1.21.4-SNAPSHOT`（`1.21.4-20261029.021704-61`）。
+> 上面的行号对应该发布物的 sources jar；与文档开头的 `084e5d78` 相比有少量漂移，
+> 以**类名 + 方法名**为准。
 
 ---
 
@@ -50,27 +62,33 @@ git diff --stat <old>..<new> -- \
   src/main/java/com/zenith/network/codec/ \
   src/main/java/com/zenith/module/api/Module.java \
   src/main/java/com/zenith/network/client/Authenticator.java \
-  src/main/java/com/zenith/feature/api/sessionserver/SessionServerApi.java
+  src/main/java/com/zenith/network/client/ClientSession.java \
+  src/main/java/com/zenith/feature/api/sessionserver/SessionServerApi.java \
+  src/main/java/com/zenith/Globals.java
 ```
 
 ```bash
 # 2. 编译（这里会替你抓出签名变更）
 ./gradlew build
+
+# 3. 协议客户端单元测试（不依赖代理进程）
+./gradlew test
 ```
 
 ```bash
-# 3. 起一个实例，确认 codec 真的注册上了
+# 4. 起一个实例，确认 codec 真的注册上了
 ./gradlew run
 #   → 日志应出现 "ZenithProxyExternalAuth ... loading"
-#   → 连一次服，应出现 "[probe] ClientboundHello: ..."
+#   → 连一次服，应出现 "[hello] shouldAuthenticate=... externalAuth=takeover|passthrough"
 ```
 
 ### 必须人工确认的三件事
 
 1. `CHelloHandler` 里 `joinServer` 的调用点是否还在、参数是否还是 `(uuid, accessToken, sharedSecret)`。
 2. `PacketCodecRegistries` 里内置 client codec 的优先级是否仍是 `0`——若上游抬高到 ≥ 10，
-   我们需要相应调整。
-3. `CONFIG.authentication.offlineUUID` / `username` 是否仍被 `Authenticator` 的 OFFLINE 分支采用。
+   我们需要相应调整（outbound 方向是**低优先级先执行**，语义相反，别搞混）。
+3. `CONFIG.authentication.offlineUUID` / `username` 是否仍被 `Authenticator` 的 OFFLINE 分支采用，
+   以及 `ServerboundHelloPacket` 是否仍只有 `(username, profileId)` 两个字段。
 
 ### 分支滚动
 

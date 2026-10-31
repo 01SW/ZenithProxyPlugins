@@ -55,7 +55,9 @@ for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
 1. **不要**给自己的 codec 设 `allowUnhandledInbound(false)`。
    这会把 LOGIN 阶段所有你没有注册 handler 的包（压缩、LoginFinished、cookie）全部吞掉。
    Builder 默认是 `true`，除非你显式改成 `false`，否则不会出问题。
-2. **探针阶段必须返回原包**，不能返回 `null`。当前 `HelloProbeHandler` 就是返回 `packet` 放行的。
+2. **只有确认接管认证时才返回 `null`**。插件未启用 / 未配置、或者目标服是离线模式
+   （`shouldAuthenticate=false`）时，必须返回原包交回上游——否则要么把登录流程吞掉，
+   要么重写一遍上游已经写对的密钥交换。
 
 ### 可以直接复用的上游工具
 
@@ -63,53 +65,71 @@ for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
 |---|---|
 | 生成 AES secret | `SessionServerApi.INSTANCE.generateClientKey()`（public） |
 | 算 serverId hash | `SessionServerApi.INSTANCE.getSharedSecret(...)`（public） |
-| HTTP 骨架 | `com.zenith.feature.api.Api`（public abstract，构造器收 baseUrl） |
 | 加密启用 | `ClientSession.enableEncryption(key)` |
 | 线程池 | `Globals.EXECUTOR` |
 
-唯一不能复用、必须自己实现的是 `joinServer()` 里那个写死的 URL 和它背后的请求逻辑。
+> **没有**复用 `com.zenith.feature.api.Api`：它的 `baseUrl` 是包私有、请求超时写死 12 秒，
+> 而且会在类初始化时碰 `Globals` 的静态状态，让协议客户端无法脱离代理进程测试。
+> 认证请求本身很短，`YggdrasilClient` 用 `java.net.http` 自建更合适（也便于单元测试）。
+
+唯一不能复用、必须自己实现的是 `joinServer()` 里那个写死的 URL 和它背后的请求逻辑；
+`authenticate` / `refresh` 上游也没有对外的等价方法。
 
 ---
 
-## 3. 目标架构
+## 3. 实现架构
 
 ```
-ExternalAuthPlugin
-├── ExternalAuthConfig            配置（plugins/config/external-auth.json）
-├── ExternalAuthModule            enabledSetting() 恒 true；注册 codec
-│   └── PacketHandlerCodec        id="external-auth", priority=10, LOGIN
-│       └── HelloHandler          ★ 待实现：接管认证
-├── YggdrasilClient               ★ 待实现：authenticate / join / hasJoined
-└── ExternalAuthCommand           extauth status
+ExternalAuthPlugin                 入口：配置 → AuthSessionManager → 模块 → 命令
+├── ExternalAuthConfig             配置（plugins/config/external-auth.json）
+├── AuthSessionManager             懒认证 / token 缓存 / join 重试 / 身份对齐 / 状态统计
+├── auth.YggdrasilClient           纯 HTTP 客户端：authenticate / refresh / join
+│   ├── auth.AuthSession           accessToken + clientToken + profile（不可变）
+│   └── auth.YggdrasilException    区分「被拒绝（401/403）」和「不可达 / 超时 / 解析失败」
+├── ExternalAuthModule             enabledSetting() 恒 true；注册 codec
+│   └── PacketHandlerCodec         id="external-auth", priority=10, LOGIN
+│       ├── inbound  ClientboundHelloPacket  → ExternalAuthHelloHandler
+│       └── outbound ServerboundHelloPacket  → HelloNameOverrideHandler
+└── ExternalAuthCommand            extauth status | test | refresh | reset
 ```
 
-### HelloHandler 的目标逻辑
+### ExternalAuthHelloHandler 的实际逻辑
 
 ```java
 public ClientboundHelloPacket apply(ClientboundHelloPacket p, ClientSession session) {
-    // 1. 离线目标服：原样放行，交回内置 CHelloHandler
-    //    （accountType=OFFLINE 时它会正常完成密钥交换，见 CHelloHandler:52-55）
-    if (!p.isShouldAuthenticate()) return p;
+    if (!active) return p;                 // 未启用/未配置：交回上游，行为与没装一致
+    if (!p.isShouldAuthenticate()) return p; // 离线目标服：上游 CHelloHandler 自己能走完
 
-    // 2. 需要认证：自己接管
-    SecretKey key = SessionServerApi.INSTANCE.generateClientKey();
-    EXECUTOR.execute(() -> {
+    SecretKey key = SessionServerApi.INSTANCE.generateClientKey();   // 复用上游工具
+    EXECUTOR.execute(() -> {                                         // 阻塞 HTTP 必须离开事件循环
         try {
+            AuthSession auth = manager.getOrAuthenticate();          // 有缓存就直接用
             String sharedSecret = SessionServerApi.INSTANCE
-                .getSharedSecret(p.getServerId(), p.getPublicKey(), key);
-            yggdrasil.join(profileUuid, accessToken, sharedSecret);
+                .getSharedSecret(p.getServerId(), p.getPublicKey(), key); // 复用上游 hash 算法
+            manager.join(auth, sharedSecret);                        // 403 → refresh/重认证 → 重试一次
             session.send(new ServerboundKeyPacket(p.getPublicKey(), key, p.getChallenge()),
                          f -> session.enableEncryption(key));
-        } catch (Exception e) {
-            session.disconnect("External auth failed: " + e.getMessage(), e);
+        } catch (YggdrasilException e) {
+            session.disconnect("External auth failed: " + e.getMessage()); // 预期失败：不附带堆栈
         }
     });
-    return null;   // ★ 短路内置 handler
+    return null;   // ★ 短路内置 handler，Mojang join 不会执行
 }
 ```
 
 > **不要自己重写离线分支**。上游 `CHelloHandler:23-27` 在 `shouldAuthenticate=false` 时能正常走完，
 > 重复实现只会多一处出 bug 的地方。
+
+### 为什么还要改写 outbound `ServerboundHelloPacket`
+
+目标服收到 hello 后，用包里的 **username** 去问它自己的 sessionserver `hasJoined`。
+而 `MinecraftProtocol` 是在 `Proxy#logIn()` 时用 `CONFIG.authentication.username` 构造的，
+那时插件可能还没认证完（或者用户把配置填成了账户用户名）。
+
+`HelloNameOverrideHandler` 在 hello 发出的最后一刻（outbound 方向 priority 低的先执行，
+所以我们的 10 在最后）把名字和 UUID 换成认证服务器认定的档案，把 `Failed to verify username`
+这类错误挡在登录之前。它是保险，不是主路径：`AuthSessionManager` 在认证成功后已经把
+`config.json` 的 username / offlineUUID 改对了。
 
 ### 身份如何对上
 
@@ -117,6 +137,10 @@ public ClientboundHelloPacket apply(ClientboundHelloPacket p, ClientSession sess
 `CONFIG.authentication.offlineUUID`（为空则随机）+ `CONFIG.authentication.username` 构造 profile，
 而且**不发任何网络请求**。所以插件在 `onLoad()` 里把这两项写成外部服务器的账号值即可，
 登录时会直接采用。
+
+插件启动时（`applyStartupIdentity`）写入的是配置里的角色名和一个由名字推导的
+稳定离线 UUID（`md5("OfflinePlayer:" + name)`，与原版离线模式一致）；
+认证成功后（`applyIdentity`）再覆盖成认证服务器返回的真实 UUID。
 
 > 注意：真正连上目标服后，`CLoginFinishedHandler.java:17` 会用**目标服返回的档案**覆盖
 > `CACHE.getProfileCache()`，所以最终显示的是目标服认定你的那个身份。写 `offlineUUID`
@@ -199,12 +223,14 @@ if (response.statusCode() != 200) { ... return Optional.empty(); }  // :73-80  �
 
 | 步骤 | 内容 | 状态 |
 |---|---|---|
-| 0 | 确认目标服是 online-mode + authlib-injector，还是 offline-mode | 待确认 |
-| 1 | curl 打通外部认证三条链路（见 [yggdrasil.md](yggdrasil.md)） | 待做 |
-| 2 | **spike**：插件能加载 + 打出捕获的 hello 包 | ✅ 本仓库 0.1.0 |
-| 3 | Yggdrasil 客户端：authenticate + token 缓存 | 待做 |
-| 4 | HelloHandler 接管认证 + codec 短路 | 待做 |
-| 5 | 白名单按 UUID 加、错误提示、重连行为验证 | 待做 |
+| 0 | 确认目标服是 online-mode + authlib-injector，还是 offline-mode | 部署侧确认 |
+| 1 | curl 打通外部认证三条链路（见 [yggdrasil.md](yggdrasil.md)） | 可选：`extauth test` 已覆盖 |
+| 2 | **spike**：插件能加载 + 打出捕获的 hello 包 | ✅ 0.1.0 |
+| 3 | Yggdrasil 客户端：authenticate + token 缓存 | ✅ 0.2.0 |
+| 4 | HelloHandler 接管认证 + codec 短路 | ✅ 0.2.0 |
+| 5 | 错误提示、失败分类、重连行为 | ✅ 0.2.0（`extauth status` + 单元测试覆盖协议层） |
+| 6 | 白名单按 UUID 加 | 文档已写（§6.4），属于部署操作 |
+| 7 | 真实 Drasl + 真实目标服联调 | ✅ 0.2.0（Drasl 4.0.1 + 1.21.4 online-mode，登录后 `Online`） |
 
 > 步骤 0 最关键：如果目标服是 **offline-mode**，`accountType=OFFLINE` + 填个名字就能直接进，
 > 本插件完全不需要。
@@ -223,13 +249,26 @@ ZenithProxy 的 `AutoReconnect` 会让 bot 反复重连，而**每次重连都�
 - join 失败必须区分「token 问题」和「外部服务器不可达」，否则现象是「每次重连都失败」，
   和普通网络断线混在一起无法定位
 
+**0.2.0 的实现**：`AuthSessionManager` 负责以上全部；`join` 只对 401/403 走
+「refresh → 失败则完整认证 → 重试一次」，超时 / 5xx 直接抛错，并在日志和
+`extauth status` 的 `Last Error` 里保留原因。
+
 ### 6.2 token 过期
 
 Drasl 默认 `TokenExpireSec = 0`，token 到 2038 年才过期。
-**首版可以不做 refresh**，等真出现 403 再加，能少写 40 行。
 但如果目标部署改了 `TokenStaleSec`，`join` 走 `StalePolicyDeny`，被判 stale 会直接 403。
+**0.2.0 已实现 refresh**：配置项 `autoRefreshToken`（默认开）。refresh 失败会回退到完整认证；
+完整认证也失败时才真正断开，并把原因写进日志和 `extauth status` 的 `Last Error`。
+关掉这个开关则 403 直接失败（需要手动 `extauth refresh`）。
 
-### 6.3 白名单
+### 6.3 认证耗时 vs 目标服登录超时
+
+`join` + 认证都发生在目标服的登录超时窗口内（原版约 30 秒）。正常路径只有一次
+`join`（token 已预热），失败路径最坏是 authenticate → join 403 → refresh → join，约 2~3 次请求。
+如果 `httpTimeoutSeconds` 设得很大且认证服务器很慢，目标服可能先踢人（现象是连接被关闭，
+而日志里仍是认证请求进行中）。**联调时先看 `extauth test` 是否秒回**，再排查代理侧。
+
+### 6.4 白名单
 
 - 控制者（正版）用 `whitelist add <名字>` 即可，Mojang 查得到
 - 外部账号**必须按 UUID 加**：`PlayerList.add(username)` 会走
@@ -238,14 +277,17 @@ Drasl 默认 `TokenExpireSec = 0`，token 到 2038 年才过期。
   更糟的是**若有同名 Mojang 账号，会写入错误 UUID**，之后永远连不上
 - bot 自己的外部账号**不需要**进白名单——白名单管的是「谁能连进代理」，bot 是代理自己的客户端
 
-### 6.4 OFFLINE 的副作用
+### 6.5 OFFLINE 的副作用
 
 - 跳过自动加白名单（`Proxy.java:641` 的条件里有 `!= OFFLINE`）
-- 没有 player certificates → 聊天无签名，目标服须 `enforce-secure-profile=false`
+- 没有 player certificates → 聊天无签名，目标服须 `enforce-secure-profile=false`（真实服验证时确实是这个分支）
 - 控制者客户端可能看到默认皮肤（正版客户端验不了外部服务器的纹理签名）
+- 登录时会打一条 `Failed to get profile and skin for uuid: … Status code: 204`：
+  ZenithProxy 拿 bot 的 UUID 去问 **Mojang** 要皮肤（server icon / Discord 头像），外部 UUID 当然查不到。
+  不影响登录；设 `server.updateServerIcon=false` 可消除这条错误。
 - 一条 "Offline accounts will not receive user support" 噪音日志
 
-### 6.5 不要给客户端装 authlib-injector
+### 6.6 不要给客户端装 authlib-injector
 
 外部认证发生在 ZenithProxy 内部，与你的客户端无关。
 装了反而会让客户端去查外部服务器，而代理问的是 Mojang → 登不进。

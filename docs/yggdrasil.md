@@ -97,6 +97,26 @@ GET {apiBaseUrl}/sessionserver/session/minecraft/hasJoined?username=<name>&serve
 
 命中返回 `200` + profile；不命中返回 `403`（Drasl `session.go:198`）。
 
+> 插件目前只做**客户端侧**（bot 自己登录目标服），不调用 `hasJoined`。
+> 它列在这里是因为将来做「正版控制者 + 外部账号并存」时需要（见 design.md §4.4）。
+
+### 2.4 refresh
+
+```http
+POST {apiBaseUrl}/authserver/refresh
+Content-Type: application/json
+
+{"accessToken": "...", "clientToken": "..."}
+```
+
+```json
+{"accessToken": "...", "clientToken": "...", "selectedProfile": {"id": "...", "name": "..."}}
+```
+
+`selectedProfile` 和 `clientToken` 都**可能被省略**，此时沿用原值（插件在
+`YggdrasilClient#refresh` 里处理）。插件只在 `join` 返回 401/403 时调用 refresh，
+refresh 被拒则回退到完整 authenticate。
+
 ---
 
 ## 3. 兼容细节
@@ -105,6 +125,8 @@ GET {apiBaseUrl}/sessionserver/session/minecraft/hasJoined?username=<name>&serve
 
 ZenithProxy 的 `JoinServerRequest.selectedProfile` 是 `UUID` 类型，Gson 会序列化成 36 位带横线的形式。
 Drasl 的 `ParseUUID`（`model.go:96`）32/36 位都接受。
+
+插件同样发送带横线的 36 位形式；解析响应时 32/36 位都接受。
 
 ### 3.2 `serverId` 为空串是正常的
 
@@ -124,6 +146,22 @@ Drasl 的 `ParseUUID`（`model.go:96`）32/36 位都接受。
 Drasl 返回 `403 Forbidden` 而不是 404。ZenithProxy 的 `hasJoined` 对非 200 一律
 `Optional.empty()` → 验证失败踢人，符合预期。
 
+### 3.5 `apiBaseUrl` 的常见误配
+
+插件接受并自动纠正：
+
+- 尾部斜杠：`https://host/authlib-injector/`
+- 误把子路径一起填进来：`.../authlib-injector/authserver`、`.../authlib-injector/sessionserver`
+
+不接受的：非 http(s) 协议、没有 host、空串。注意 `apiBaseUrl` **不要**带
+`/authlib-injector` 之外的子路径（比如 `/api`），除非服务端确实部署在那里。
+
+### 3.6 错误响应格式
+
+authlib-injector 规范用 `{"error": "...", "errorMessage": "..."}`；
+部分实现用 `message` 或 `cause`。插件依次尝试这三个字段，都拿不到时截断 body。
+如果 body 是 HTML（限流页或打到了网站首页），会显式提示而不是打印整页 HTML。
+
 ---
 
 ## 4. Drasl 特有行为
@@ -132,7 +170,7 @@ Drasl 返回 `403 Forbidden` 而不是 404。ZenithProxy 的 `hasJoined` 对非 
 |---|---|---|
 | `agent` 决定 `selectedProfile` | `auth.go:228` | 不带 `agent` 拿不到当前角色 |
 | 先按**角色名**查，再按用户名查 | `auth.go:110` 起 | 多角色账户必须填角色名 |
-| `TokenExpireSec` 默认 `0` | `model.go:330` | token 到 2038 年才过期，首版可不做 refresh |
+| `TokenExpireSec` 默认 `0` | `model.go:330` | token 到 2038 年才过期；仍实现了 refresh 以兼容改过 `TokenStaleSec` 的部署 |
 | join 用 `StalePolicyDeny` | `session.go:55` | token 被判 stale 直接 403 |
 | 可用 `MinecraftToken` 当密码 | `auth.go:141` | 避免把明文密码写进配置的备选方案 |
 | `hasJoined` 支持上游回退 | `session.go:170-190` | 配置了 `FallbackAPIServers` 时会去问别的服务器 |
@@ -172,9 +210,15 @@ curl -s -o /dev/null -w 'join: %{http_code}\n' \
 # 3) hasJoined（serverId 必须与上一步一致）→ 期望 200 + profile
 curl -s -w '\nhasJoined: %{http_code}\n' \
   "$D/sessionserver/session/minecraft/hasJoined?username=Alice&serverId=testserver123"
+
+# 4) refresh（可选）→ 期望 200 + 新的 accessToken
+curl -s -X POST "$D/authserver/refresh" \
+  -H 'Content-Type: application/json' \
+  -d '{"accessToken":"'"$ACCESS"'","clientToken":"'"$(echo "$TOKEN" | jq -r .clientToken)"'"}' | jq '{accessToken: (.accessToken // "missing"), selectedProfile}'
 ```
 
 三条都通，剩下的就只是把 ZenithProxy 接上去。
+也可以直接用插件的 `extauth test` 做同样的事——它跑的就是这套请求。
 
 ---
 
@@ -183,7 +227,8 @@ curl -s -w '\nhasJoined: %{http_code}\n' \
 | 现象 | 可能原因 |
 |---|---|
 | `authenticate` 返回 403 | 用户名/密码错；或用了账户用户名但该账户有多个角色 |
-| `selectedProfile` 为 `null` | 请求少带了 `agent` |
+| `selectedProfile` 为 `null` | 请求少带了 `agent`；或多角色账户需要填角色名 |
 | `join` 返回 403 | token 过期或 stale；`accessToken` 与 `clientToken` 不配对 |
-| `hasJoined` 一直 403，但 join 成功了 | 两端 `serverId` hash 算法不一致（见 §3.3） |
-| 代理报 `AUTH_REQUIRED` 断开 | 插件未加载 / 模块未启用 / `accountType` 没被设成 `OFFLINE` |
+| `hasJoined` 一直 403，但 join 成功了 | 两端 `serverId` hash 算法不一致（见 §3.3），或 hello 里的 username 不是角色名 |
+| 404 + HTML | `apiBaseUrl` 填错（见 §3.5） |
+| 代理报 `AUTH_REQUIRED` 断开 | 插件未加载 / 未配置 / `enabled=false`（`extauth status` 会给出原因） |
