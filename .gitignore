@@ -1,0 +1,38 @@
+# ---- Gradle / build output ----
+**/build/
+**/.gradle/
+.gradle-home/
+**/*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# ---- 本地运行/调试目录 ----
+/tmp/
+/.tmp-*/
+/run/
+/log/
+/logs/
+*.log
+
+# ---- 运行时插件 jar（ZenithProxy 从工作目录的 plugins/ 加载） ----
+/plugins/*
+!/plugins/README.md
+
+# ---- 插件运行时配置：含密码 / token，绝不入库 ----
+/config/*/config.json
+/config/*/token.json
+/config/*/*-token.json
+
+# ---- 本地凭证 ----
+config.json
+launch_config.json
+*.tmp
+.env
+.mc-auth-cache/
+mc_auth_cache.json
+
+# ---- IDE / OS ----
+.idea/
+*.iml
+out/
+.vscode/
+.DS_Store

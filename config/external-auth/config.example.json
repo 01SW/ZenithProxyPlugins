@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "apiBaseUrl": "https://drasl.example.com/authlib-injector",
+  "username": "Alice",
+  "password": "",
+  "clientToken": "",
+  "httpTimeoutSeconds": 10,
+  "autoRefreshToken": true,
+  "persistToken": true,
+  "useConnectionProxy": false,
+  "logLoginPackets": true
+}
