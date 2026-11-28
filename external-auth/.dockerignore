@@ -1,0 +1,27 @@
+# Keep the build context small and free of local state/secrets.
+.git
+.gitignore
+.gradle
+.gradle-home
+build
+run
+log
+logs
+plugins
+config.json
+/*.json
+*.tmp
+*.log
+.env
+.idea
+*.iml
+out
+
+# Research scratch space used while developing the image
+.research
+
+# Not needed by the Gradle plugin build; runtime files are copied explicitly.
+docs
+examples
+README.md
+docker-compose.yml
