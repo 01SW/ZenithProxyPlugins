@@ -6,7 +6,7 @@
 镜像里已经包含：
 
 - **ZenithProxy 3.8.0**（`java` 通道，对应 Minecraft **26.3.0**）
-- **ZenithProxyExternalAuth 0.6.0**（外置登录插件）
+- **ZenithProxyExternalAuth 0.7.0**（外置登录插件）
 
 ---
 
@@ -30,7 +30,7 @@
 如果你拿到的是 `.tar` 文件：
 
 ```bash
-docker load -i ws01-zenithproxy-external-auth-3.8.0-0.6.0.tar
+docker load -i ws01-zenithproxy-external-auth-3.8.0-0.7.0.tar
 ```
 
 如果镜像在镜像仓库：
@@ -147,7 +147,7 @@ docker logs -f zenithproxy
 正常日志里应有：
 
 ```text
-[Plugin.external-auth] ZenithProxyExternalAuth 0.6.0 loading (MC 26.3.0)
+[Plugin.external-auth] ZenithProxyExternalAuth 0.7.0 loading (MC 26.3.0)
 [Module] ... client codec 'external-auth' registered ...
 [Plugin.external-auth] external auth: api=https://... username=Alice ...
 [Proxy] ZenithProxy started!
@@ -272,7 +272,7 @@ docker rm -f zenithproxy
 ## 10. 版本说明
 
 - 镜像内代理：**ZenithProxy 3.8.0**，`java` 通道，Minecraft **26.3.0**。
-- 插件：**ZenithProxyExternalAuth 0.6.0**，声明支持 MC **26.3.0**。
+- 插件：**ZenithProxyExternalAuth 0.7.0**，声明支持 MC **26.3.0**。
 - 玩家客户端版本：代理自带 ViaVersion，启动日志通常显示支持 **1.7.2 ~ 26.3** 的客户端
   连代理。
 - bot 连目标服：按 **26.3.0** 原生协议；目标服最好也是 26.3.0。

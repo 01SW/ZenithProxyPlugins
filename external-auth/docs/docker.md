@@ -12,7 +12,7 @@
   `ZenithProxyExternalAuth` 插件；
 - 第一次启动不需要联网下载代理，也不需要手动把 jar 放进 `plugins/`。
 
-> 当前固定组合：**ZenithProxy 3.8.0（`java` 通道，MC 26.3.0）+ 插件 0.6.0**。
+> 当前固定组合：**ZenithProxy 3.8.0（`java` 通道，MC 26.3.0）+ 插件 0.7.0**。
 > 玩家客户端版本由代理自带 ViaVersion 处理；bot 连目标服按 26.3.0 原生协议。
 
 > 与官方镜像的区别：官方的 `ghcr.io/rfresh2/zenithproxy:latest-alpine` 只带 launcher，
@@ -88,7 +88,7 @@ docker compose logs -f
 ...
 [Plugin] Found Plugin:
   id: external-auth
-[Plugin.external-auth] ZenithProxyExternalAuth 0.6.0 loading (MC 26.3.0)
+[Plugin.external-auth] ZenithProxyExternalAuth 0.7.0 loading (MC 26.3.0)
 [Module] client codec 'external-auth' registered (priority 10, LOGIN: hello inbound + hello outbound)
 [Plugin.external-auth] external auth: api=... username=... ...
 ```
@@ -265,9 +265,10 @@ entrypoint 检测到插件 jar 内容变化后会自动替换；`config.json`、
 | `ZENITH_JAR_SHA256` | `217d17fd14025d11be2c7321ae6b0baf7213ee47ad435ce9180e2921d602ceba` | 代理 jar 的 SHA-256；升级版本时请更新，传空字符串可跳过校验 |
 | `ZENITH_LAUNCHER_TAG` | `launcher-v3` | 官方 launcher release tag |
 
-直接构建：
+直接构建（Docker 构建上下文是 **`external-auth/` 目录**，不是仓库根）：
 
 ```bash
+cd external-auth   # 如果从 ZenithProxyPlugins 仓库根开始
 docker build \
   --build-arg ZENITH_VERSION=3.8.0 \
   --build-arg ZENITH_MC_VERSION=26.3.0 \

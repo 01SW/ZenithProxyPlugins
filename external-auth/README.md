@@ -127,7 +127,7 @@ extauth status
 - 官方 launcher 和固定版本的 ZenithProxy（`java` 通道，**不是** native `linux`）
 - 从本仓库源码编译的插件 jar
 
-当前镜像固定 **ZenithProxy 3.8.0（java 通道，MC 26.3.0）+ 插件 0.6.0**，
+当前镜像固定 **ZenithProxy 3.8.0（java 通道，MC 26.3.0）+ 插件 0.7.0**，
 镜像名为 `ws01/zenithproxy-external-auth:26.3`。
 
 > **普通用户**（拿到镜像只需要运行）：直接看
