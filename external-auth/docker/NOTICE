@@ -11,7 +11,7 @@ This image contains two AGPL-3.0 works:
 
 2. ZenithProxyExternalAuth
    Copyright ws01 and contributors
-   https://git.ws01.ltd/ws01/ZenithProxyExternalAuth
+   https://git.ws01.ltd/ws01/ZenithProxyPlugins/tree/main/external-auth
    The plugin jar is built from this repository during `docker build`.
 
 The launcher binary is the official `launcher-v3` Alpine build published by

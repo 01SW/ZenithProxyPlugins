@@ -9,6 +9,13 @@ val pluginId = property("plugin_id") as String
 
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 
+// 共享源码在构建时编译进本插件 jar（见 ../shared/README.md）。
+// 修改 shared/ 后必须重建所有插件：../scripts/build-all.sh
+sourceSets {
+    main { java.srcDir(file("../shared/src/main/java")) }
+    test { java.srcDir(file("../shared/src/test/java")) }
+}
+
 zenithProxyPlugin {
     // Generates BuildConstants.java into the project's group package
     buildConstants {

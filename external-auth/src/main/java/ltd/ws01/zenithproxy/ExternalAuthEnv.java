@@ -8,7 +8,7 @@ import java.util.Map;
 /**
  * 环境变量覆盖层，便于 Docker / 容器在不修改 JSON 的前提下配置插件。
  *
- * <p><b>优先级</b>：非空环境变量 &gt; `plugins/config/external-auth.json`。
+ * <p><b>优先级</b>：非空环境变量 &gt; `config/external-auth/config.json`。
  * 只对<b>有效配置</b>做覆盖，不会把环境变量写回 JSON（密码尤其不应该被落盘）。
  *
  * <p>空字符串 / 仅空白的字符串变量视为未设置（密码例外：不做 trim）；

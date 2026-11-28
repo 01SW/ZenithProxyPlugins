@@ -31,8 +31,8 @@
 | `/opt/ZenithProxy/launcher/ZenithProxy.jar` | 代理本体（java 通道） | 挂载后持久化 |
 | `/opt/ZenithProxy/launch_config.json` | 版本、release channel、自动更新开关 | 挂载后持久化 |
 | `/opt/ZenithProxy/plugins/ZenithProxyExternalAuth.jar` | 本插件（每次启动与镜像内副本比对同步） | 挂载后持久化 |
-| `/opt/ZenithProxy/plugins/config/external-auth.json` | 插件配置（首次加载自动生成） | 挂载后持久化 |
-| `/opt/ZenithProxy/plugins/config/external-auth-token.json` | 明文 bearer token（`persistToken=true` 时） | 挂载后持久化 |
+| `/opt/ZenithProxy/config/external-auth/config.json` | 插件配置（首次加载自动生成） | 挂载后持久化 |
+| `/opt/ZenithProxy/config/external-auth/token.json` | 明文 bearer token（`persistToken=true` 时） | 挂载后持久化 |
 
 **为什么运行目录和镜像载荷分开？** Docker 的 bind mount 会遮住镜像里同一路径的内容。
 如果把 launcher / 代理 jar 直接放在 `/opt/ZenithProxy`，用户一旦
@@ -115,7 +115,7 @@ docker compose attach zenithproxy
 
 ### 4.1 外置认证（插件）
 
-插件完全支持环境变量，配置优先级：**非空环境变量 > `plugins/config/external-auth.json`**。
+插件完全支持环境变量，配置优先级：**非空环境变量 > `config/external-auth/config.json`**。
 最常用的三个：
 
 | 变量 | 说明 |
@@ -133,7 +133,7 @@ ZP_EXT_AUTH_LOG_LOGIN_PACKETS: "false"     # 稳定后可以关掉 hello 日志
 ZP_EXT_AUTH_USE_CONNECTION_PROXY: "false"  # 需要走客户端代理时再开
 ```
 
-`plugins/config/external-auth.json` 会在第一次加载插件时自动生成。只使用环境变量时
+`config/external-auth/config.json` 会在第一次加载插件时自动生成。只使用环境变量时
 不需要提前创建它，密码也不会被写回该文件。
 
 环境变量只在进程启动时读取：改完 `.env` 后执行 `docker compose up -d` 重建容器；
@@ -303,7 +303,7 @@ Gradle 发行版和依赖；`Dockerfile` 对网络抖动做了 3 次重试。
 | `authenticate failed: HTTP 403 ... Invalid credentials` | 密码错，或 `ZP_EXT_AUTH_USERNAME` 填了账户名而不是角色名 |
 | `AUTH_REQUIRED` 断开 | 插件未加载 / `ZP_EXT_AUTH_ENABLED=false` / 配置不完整 / 误用了 native 通道 |
 | `Failed to verify username` | 目标服 `hasJoined` 查不到；确认用户名是角色名，插件会在 hello 中改写 |
-| `permission denied` 写 `plugins/config` | bind mount 的 UID/GID 不匹配；用 named volume 或以 root 运行/调整宿主权限 |
+| `permission denied` 写 `config/external-auth` | bind mount 的 UID/GID 不匹配；用 named volume 或以 root 运行/调整宿主权限 |
 | 容器启动后立刻退出 | 看 `docker compose logs`；常见是 Discord 三个变量只给了一个，或 `ZP_AUTO_UPDATE` 非法（退出码 64） |
 | 启动时仍去 GitHub 下载 | 删掉了 `launch_config.json` 或 `launcher/ZenithProxy.jar`，launcher 只能重新下载；恢复镜像内副本或重新创建 volume |
 | `HTTP 404 ... HTML page` | `ZP_EXT_AUTH_API_URL` 少了/多了 `/authlib-injector` |

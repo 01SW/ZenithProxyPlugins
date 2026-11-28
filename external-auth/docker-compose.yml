@@ -9,7 +9,7 @@ services:
     ports:
       - "25565:25565"
     volumes:
-      # Persistent runtime directory: config.json, plugins/config/token/logs...
+      # Persistent runtime directory: config.json, plugins/, config/external-auth/, logs...
       - zenithproxy:/opt/ZenithProxy
     environment:
       # ---- target server (the entrypoint maps these to config.json) ----

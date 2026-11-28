@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import ltd.ws01.zenithproxy.BuildConstants;
+import ltd.ws01.zenithproxy.suite.config.PluginPaths;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -23,7 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * accessToken 的磁盘缓存（{@code plugins/config/<plugin_id>-token.json}）。
+ * accessToken 的磁盘缓存（{@code config/<plugin-id>/token.json}）。
  *
  * <p>文件里是<b>明文 bearer token</b>，拿到它等价于拿到该账号的 {@code join} 能力，
  * 因此保存时尽可能设置 0600 权限，并且提供 {@link #hasInsecurePermissions()} 供上层告警。
@@ -36,8 +37,13 @@ public final class TokenStore {
     private static final int VERSION = 1;
     private static final Gson GSON = new Gson();
 
-    /** 与 PluginManager 的配置目录一致。 */
+    /** 新路径：{@code config/<plugin-id>/token.json}。 */
     public static Path defaultPath() {
+        return PluginPaths.tokenFile(BuildConstants.PLUGIN_ID);
+    }
+
+    /** 0.6.0 及以前的路径，只用于一次性迁移（{@code plugins/config/<id>-token.json}）。 */
+    public static Path legacyPath() {
         return Path.of("plugins", "config", BuildConstants.PLUGIN_ID + "-token.json");
     }
 

@@ -108,8 +108,8 @@ cp external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
 ```
 
 首次启动会生成空的 `config/external-auth/config.json`，填入
-`apiBaseUrl` / `username` / `password`（或使用环境变量）后执行 `extauth reload`，
-或直接重启。详见 [external-auth/docs/usage.md](external-auth/docs/usage.md)。
+`apiBaseUrl` / `username` / `password`（或使用环境变量）后**保存即可**（0.2–0.5 秒自动热重载），
+也可以执行 `extauth reload` 或重启。详见 [external-auth/docs/usage.md](external-auth/docs/usage.md)。
 
 ---
 

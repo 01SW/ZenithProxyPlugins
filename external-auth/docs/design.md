@@ -5,6 +5,10 @@
 >
 > 26.3.0 迁移（0.6.0）：插件已按 26.3.0 重新编译，核心设计不变；本文的 1.21.4
 > 行号和验证记录保留为历史基线。
+>
+> 0.7.0 变更：配置迁移到 `config/external-auth/config.json`，插件自己读写并监听文件，
+> **不再使用 `PluginAPI.registerConfig`**（它的路径写死在 `plugins/config/`）。
+> 认证、codec、join 逻辑不变；新增 `extauth on/off` 与文件热重载。
 
 ---
 
@@ -85,14 +89,14 @@ for (int i = 0; i < codecs.length; i++) {   // 按 priority 从高到低
 
 ```
 ExternalAuthPlugin                 入口：配置 → AuthSessionManager → 模块 → 命令
-├── ExternalAuthConfig             配置（plugins/config/external-auth.json）
+├── ExternalAuthConfig             配置（config/external-auth/config.json）
 ├── ExternalAuthConfigLoader       extauth reload：读配置并覆盖字段（不替换实例）
 ├── ExternalAuthEnv                环境变量覆盖层（Docker 友好，配置只读快照）
 ├── AuthSessionManager             有效配置 / 懒认证 / token 缓存 / join 重试 / 状态统计
 ├── auth.YggdrasilClient           authenticate / refresh / join（lenni0451 httpclient）
 │   ├── auth.AuthSession           accessToken + clientToken + profile（不可变）
 │   ├── auth.ProxySettings         HTTP / SOCKS4 / SOCKS5 代理设置
-│   ├── auth.TokenStore            accessToken 落盘（plugins/config/<id>-token.json，0600）
+│   ├── auth.TokenStore            accessToken 落盘（config/<id>/token.json，0600）
 │   └── auth.YggdrasilException    区分「被拒绝（401/403）」和「不可达 / 超时 / 解析失败」
 ├── ExternalAuthModule             enabledSetting() 恒 true；注册 codec
 │   └── PacketHandlerCodec         id="external-auth", priority=10, LOGIN
@@ -240,7 +244,7 @@ Drasl 的 `hasJoined` 失配返回 403，部分实现用 404；因此安全状�
 ### 4.6 token 落盘：只做缓存，不替代密码
 
 `persistToken=true` 时，认证成功/refresh 成功会把 token 写入
-`plugins/config/external-auth-token.json`（尽量 0600、原子写入）。
+`config/external-auth/token.json`（尽量 0600、原子写入）。
 
 - 启动时先尝试恢复；API 地址、认证用户名、显式 `clientToken` 任一不匹配就丢弃
 - 恢复成功后仍需要配置完整（尤其是密码）才能启用插件：token 只省掉 authenticate，
@@ -359,9 +363,9 @@ Drasl 默认 `TokenExpireSec = 0`，token 到 2038 年才过期。
 
 ### 6.7 凭据文件与代理
 
-- `plugins/config/external-auth-token.json` 是**明文 bearer token**，权限应为 0600；
+- `config/external-auth/token.json` 是**明文 bearer token**，权限应为 0600；
   插件会在权限过宽时告警。共享目录 / 备份 / 容器镜像里要注意别把它带出去
-- `plugins/config/external-auth.json` 里的明文密码同理；推荐环境变量 `ZP_EXT_AUTH_PASSWORD`
+- `config/external-auth/config.json` 里的明文密码同理；推荐环境变量 `ZP_EXT_AUTH_PASSWORD`
 - 认证代理只是**客户端出站**：代理挂掉时 authenticate / refresh / join 都会失败，
   表现为 `External auth failed: cannot reach …`；`extauth status` 会显示当前代理
 - SOCKS 代理不支持用户名密码（见 §4.7），配了也会被忽略；需要认证请用 HTTP 代理

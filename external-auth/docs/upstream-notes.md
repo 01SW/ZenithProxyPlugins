@@ -147,5 +147,5 @@ ZenithProxy 是 **AGPL-3.0**。本插件以 class 形式链接进同一进程，
 因此同样使用 AGPL-3.0，源码公开。
 
 - 不要往仓库提交任何账号密码
-- 插件配置在运行目录 `plugins/config/external-auth.json`，不在仓库里
+- 插件配置在运行目录 `config/external-auth/config.json`，不在仓库里
 - 若要给他人分发编译好的 jar，请一并提供源码

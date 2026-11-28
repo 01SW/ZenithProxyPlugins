@@ -25,7 +25,9 @@ import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundH
  * <p><b>为什么 {@link #enabledSetting()} 恒为 true</b>：
  * codec 是在 {@code Module#enable()} 里注册的。模块一旦被禁用，codec 就不会注册，
  * 外置登录会"静默消失"——现象是无缘无故在登录时被 {@code AUTH_REQUIRED} 断开，
- * 与账号密码错误难以区分。所以这里刻意不接配置开关，总开关放在插件配置里由逻辑判断。
+ * 与账号密码错误难以区分。所以 codec 常驻，插件总开关 {@code enabled} 由
+ * {@code ExternalAuthHelloHandler} 对每个 hello 包判断：关闭时原样返回（passthrough），
+ * 这样 {@code extauth on/off} 可以运行期切换，不需要重启。
  *
  * <p><b>不要</b>设置 {@code allowUnhandledInbound(false)}：LOGIN 阶段还有压缩、
  * LoginFinished、cookie 等包，吞掉它们会直接登不进去。Builder 默认 true，这里不要动。

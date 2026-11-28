@@ -10,11 +10,11 @@
 
 ## 状态
 
-**0.6.0 — 支持 MC 26.3.0。**
+**0.7.0 — 支持 MC 26.3.0；配置迁到仓库根 `config/external-auth/`，支持文件热重载与运行期开关。**
 
 已完成：
 
-- ✅ 已迁移到 ZenithProxy **3.8.0 + MC 26.3.0**（`java` 通道）；编译、单元测试、插件加载与 codec 注册验证通过
+- ✅ 已迁移到 ZenithProxy **3.8.2 + MC 26.3.0**（`java` 通道）；编译、单元测试、插件加载与 codec 注册验证通过
 - ✅ 插件可加载，注册配置 / 模块 / 命令
 - ✅ 用户名密码 → `authenticate` 换取 accessToken，进程内缓存（启动时后台预热）
 - ✅ 每次重连都重新 `join`：AES secret 每次新生成，`serverId` hash 每次都不同
@@ -24,15 +24,17 @@
 - ✅ outbound 改写 `ServerboundHelloPacket` 的 username，保证目标服 `hasJoined`
       查的是外部角色名
 - ✅ 失败原因区分「被服务端拒绝 / 认证服务器不可达 / 配置错误」
-- ✅ `extauth status | test | refresh | reload | reset`
-- ✅ 配置热重载（`extauth reload`），改完 JSON 不用重启代理
+- ✅ `extauth status | on | off | test | refresh | reload | reset`
+- ✅ 配置文件自动热重载（`WatchService`，保存即生效），`extauth reload` 作为兜底
+- ✅ 配置统一放在 `config/external-auth/config.json`（首次启动自动生成；旧 `plugins/config/*.json` 自动迁移）
+- ✅ 运行期 `extauth on/off`；关闭时恢复 ZenithProxy 接管前的认证身份
 - ✅ status 显示认证 / join 延迟与最后一次 join 时间
-- ✅ token 落盘（`plugins/config/external-auth-token.json`，0600），重启跳过 authenticate
+- ✅ token 落盘（`config/external-auth/token.json`，0600），重启跳过 authenticate
 - ✅ 认证请求可走 ZenithProxy 的 `client.connectionProxy`（SOCKS5 / SOCKS4 / HTTP）
 - ✅ 纯环境变量配置（`ZP_EXT_AUTH_*`），适合 Docker / 容器；环境变量优先于 JSON
 - ✅ 自带 ZenithProxy 本体 + 插件的 Docker 镜像（`docker compose up -d --build`）
 - ✅ 初始配置模板放在仓库：[examples/external-auth.json](examples/external-auth.json)
-- ✅ 40 个单元测试（不联网、不依赖代理进程；含 HTTP / SOCKS5 代理转发测试）
+- ✅ 52 个单元测试（不联网、不依赖代理进程；含 HTTP / SOCKS5 代理转发、配置热重载测试）
 - ✅ 0.5.0 曾在真实 Drasl（4.0.1）+ 真实 1.21.4 online-mode 目标服上完成登录验证
       （`Online`，加密握手与 Drasl `join` 均通过）；26.3.0 的实机目标服登录待部署侧确认
 
@@ -102,9 +104,9 @@ plugins download <你的 jar 发布地址>
 加载后日志里会出现：
 
 ```
-ZenithProxyExternalAuth 0.6.0 loading (MC 26.3.0)
+ZenithProxyExternalAuth 0.7.0 loading (MC 26.3.0)
 client codec 'external-auth' registered (priority 10, LOGIN: hello inbound + hello outbound)
-ZenithProxyExternalAuth loaded. config: plugins/config/external-auth.json
+ZenithProxyExternalAuth loaded. config: /<workdir>/config/external-auth/config.json (hot reload on)
 ```
 
 确认状态：
@@ -114,7 +116,8 @@ extauth status
 ```
 
 > 注意：**只放 jar 不会自动登录**。第一次启动只生成空配置，需要填
-> `apiBaseUrl` / `username` / 密码（或设置环境变量），然后重启或 `extauth reload`。
+> `apiBaseUrl` / `username` / 密码（或设置环境变量）；保存后会自动重载（0.2–0.5 秒），
+> 也可以执行 `extauth reload`。
 > 完整步骤见 [docs/usage.md](docs/usage.md)。
 
 ### Docker（镜像自带代理与插件）
@@ -146,7 +149,7 @@ docker compose logs -f
 
 ## 配置
 
-首次加载后生成 `plugins/config/external-auth.json`：
+首次加载后生成 `config/external-auth/config.json`：
 
 ```json
 {
@@ -172,11 +175,11 @@ docker compose logs -f
 | `clientToken` | 可留空；留空时服务端生成，refresh 仍可用 |
 | `httpTimeoutSeconds` | join 在登录关键路径上，不宜过长（默认 10） |
 | `autoRefreshToken` | join 被 401/403 拒绝时 refresh / 重新认证并重试一次 |
-| `persistToken` | 把 accessToken 存到 `plugins/config/external-auth-token.json`（0600），重启时跳过 authenticate |
+| `persistToken` | 把 accessToken 存到 `config/external-auth/token.json`（0600），重启时跳过 authenticate |
 | `useConnectionProxy` | 认证 HTTP 跟随 `client.connectionProxy`（还需在 `config.json` 里启用代理） |
 | `logLoginPackets` | 联调用，打印捕获到的 hello 包 |
 
-> 明文密码会落在 `plugins/config/external-auth.json`。请 `chmod 600`，并确保不要提交到仓库。
+> 明文密码会落在 `config/external-auth/config.json`。请 `chmod 600`，并确保不要提交到仓库。
 
 ### 环境变量（Docker）
 
@@ -196,7 +199,7 @@ export ZP_EXT_AUTH_PASSWORD='********'
 ### token 缓存文件
 
 `persistToken=true`（默认）时，认证成功后会把 token 写到
-`plugins/config/external-auth-token.json`，权限尽量设为 `0600`：
+`config/external-auth/token.json`，权限尽量设为 `0600`：
 
 ```json
 {
@@ -234,7 +237,7 @@ export ZP_EXT_AUTH_PASSWORD='********'
 ```
 
 ```json
-// plugins/config/external-auth.json
+// config/external-auth/config.json
 "useConnectionProxy": true
 ```
 
@@ -258,8 +261,10 @@ export ZP_EXT_AUTH_PASSWORD='********'
 `username` / `offlineUUID` 在 `authenticate` 成功后还会再被服务端返回的档案覆盖一次。
 **不需要手动改 `accountType`**；手动把它改回微软登录反而会让插件无法工作。
 
-改完这个文件后，在 Discord / 终端执行 `extauth reload` 即可生效，**不用重启代理**。
-reload 会丢弃已缓存的 token，并在后台按新配置重新认证。
+改完这个文件后**保存即可**（插件会监听 `config/external-auth/`，0.2–0.5 秒内生效），
+也可以在 Discord / 终端执行 `extauth reload`。
+只有 API / 账号 / 密码 / clientToken / 代理等凭证字段变化时才会丢弃缓存 token 并后台重新认证；
+单纯改 `enabled` 或日志开关不会让你重新登录。
 
 ---
 
@@ -268,9 +273,10 @@ reload 会丢弃已缓存的 token，并在后台按新配置重新认证。
 | 命令 | 说明 |
 |---|---|
 | `extauth status` | 配置、token 缓存、join 统计、最后一次错误。不发网络请求 |
+| `extauth on` / `off` | 运行期开关；立即写入 JSON。关闭时恢复接管前的认证身份 |
 | `extauth test` | 强制重新认证，验证 API 地址与账号密码 |
 | `extauth refresh` | refresh token，失败则完整重新认证 |
-| `extauth reload` | 重新读取 `plugins/config/external-auth.json`，丢弃旧 token 并后台重新认证 |
+| `extauth reload` | 手动重读 `config/external-auth/config.json`（文件监听的兜底） |
 | `extauth reset` | 丢弃缓存，下次登录重新认证 |
 
 `test` / `refresh` 会访问外部认证服务器，异步执行，不阻塞命令线程；`reload` 在后台触发认证。
@@ -293,7 +299,7 @@ reload 会丢弃已缓存的 token，并在后台按新配置重新认证。
 | 登录后立刻被目标服踢：`Failed to verify username` | 目标服 `hasJoined` 查不到。检查 `username` 是否角色名；插件会在 hello 中自动改写为认证档案名 |
 | `AUTH_REQUIRED` 断开 | 插件未加载 / `enabled=false` / 配置不完整 |
 | 改了配置但行为没变 | 执行 `extauth reload`；再 `extauth status` 看 Problem 字段 |
-| `readable by other users; consider chmod 600` | token 文件权限过宽，`chmod 600 plugins/config/external-auth-token.json` |
+| `readable by other users; consider chmod 600` | token 文件权限过宽，`chmod 600 config/external-auth/token.json` |
 | `persisted token does not match current config, discarding` | 正常：API / 用户名 / clientToken 变了，旧 token 已删除并会重新认证 |
 | `useConnectionProxy=true but client.connectionProxy.enabled=false` | 两个开关都要开；见"认证走代理" |
 | 认证超时，但 `curl` 能通 | 检查代理是否支持 HTTPS CONNECT；SOCKS 代理不支持账号密码 |

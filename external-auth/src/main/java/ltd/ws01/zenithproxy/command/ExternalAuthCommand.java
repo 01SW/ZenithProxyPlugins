@@ -26,8 +26,10 @@ import static com.zenith.Globals.EXECUTOR;
  *
  * <ul>
  *   <li>{@code status}：配置、token 缓存、join 成功率，不发起任何网络请求</li>
+ *   <li>{@code on} / {@code off}：运行期开关，立即写入配置文件</li>
  *   <li>{@code test}：强制重新认证一次，验证地址 / 账号 / 密码</li>
  *   <li>{@code refresh}：refresh token（失败则完整重新认证）</li>
+ *   <li>{@code reload}：手动重读配置文件（文件监听失败时的兜底）</li>
  *   <li>{@code reset}：丢弃缓存，下次登录时重新认证</li>
  * </ul>
  *
@@ -50,12 +52,14 @@ public class ExternalAuthCommand extends Command {
                 ZenithProxyExternalAuth 状态与诊断
 
                 `status`  配置 / token 缓存 / join 统计（不发网络请求）
+                `on`      运行期启用（立即写入 config/external-auth/config.json）
+                `off`     运行期关闭，登录交回 ZenithProxy 内置流程
                 `test`    强制重新认证，验证 API 地址与账号密码
                 `refresh` 刷新 token（失败则完整重新认证）
-                `reload`  重新读取 plugins/config/external-auth.json
+                `reload`  重新读取 config/external-auth/config.json
                 `reset`   丢弃缓存的 token
                 """)
-            .usageLines("status", "test", "refresh", "reload", "reset")
+            .usageLines("status", "on", "off", "test", "refresh", "reload", "reset")
             .build();
     }
 
@@ -69,6 +73,12 @@ public class ExternalAuthCommand extends Command {
             .then(literal("status").executes(c -> {
                 defaultEmbed(c.getSource().getEmbed());
                 return OK;
+            }))
+            .then(literal("on").executes(c -> {
+                return setEnabled(c, true);
+            }))
+            .then(literal("off").executes(c -> {
+                return setEnabled(c, false);
             }))
             .then(literal("test").executes(c -> {
                 return runAsync(c, "Test", () -> ExternalAuthPlugin.AUTH.authenticateFresh());
@@ -105,6 +115,48 @@ public class ExternalAuthCommand extends Command {
                     .primaryColor();
                 return OK;
             }));
+    }
+
+    /**
+     * {@code extauth on/off}：改内存 + 立即落盘。
+     *
+     * <p>环境变量 {@code ZP_EXT_AUTH_ENABLED} 优先级更高；如果它存在，
+     * JSON 改了也不会生效，embed 里会明确提示。
+     */
+    private int setEnabled(final com.mojang.brigadier.context.CommandContext<CommandContext> brigadierContext,
+                           final boolean enabled) {
+        final CommandContext context = brigadierContext.getSource();
+        final AuthSessionManager auth = ExternalAuthPlugin.AUTH;
+        if (auth == null) {
+            context.getEmbed()
+                .title("External Auth")
+                .addField("Error", "plugin is not loaded")
+                .errorColor();
+            return OK;
+        }
+        try {
+            auth.setEnabled(enabled);
+            final AuthSessionManager.Status status = auth.status();
+            final Embed embed = context.getEmbed()
+                .title("External Auth " + (enabled ? "Enabled" : "Disabled"))
+                .primaryColor()
+                .addField("Enabled (effective)", toggleStr(status.enabled()), true)
+                .addField("Active", status.active() ? "yes" : "no", true)
+                .addField("Config", configPath(), false);
+            if (status.enabled() != enabled) {
+                embed.addField("Note", ExternalAuthEnv.ENABLED
+                    + " environment override is active; the effective value follows the environment", false);
+            }
+            if (enabled && status.problem() != null) {
+                embed.addField("Problem", status.problem(), false);
+            }
+        } catch (final IOException e) {
+            context.getEmbed()
+                .title("External Auth " + (enabled ? "Enable" : "Disable") + " Failed")
+                .errorColor()
+                .addField("Error", safe(e.getMessage()));
+        }
+        return OK;
     }
 
     /**
@@ -184,6 +236,8 @@ public class ExternalAuthCommand extends Command {
             .title("External Auth")
             .addField("Enabled", toggleStr(status.enabled()), true)
             .addField("Active", status.active() ? "yes" : "no", true)
+            .addField("Config", configPath(), false)
+            .addField("Hot Reload", "on", true)
             .addField("API Base", blankOrDash(status.apiBaseUrl()), false)
             .addField("Username", blankOrDash(status.username()), true)
             .addField("Password", passwordSource(), true)
@@ -206,6 +260,10 @@ public class ExternalAuthCommand extends Command {
         if (status.lastError() != null) {
             embed.addField("Last Error (" + ago(status.lastErrorAtMillis()) + ")", truncate(status.lastError()), false);
         }
+    }
+
+    private static String configPath() {
+        return ExternalAuthPlugin.CONFIG_STORE == null ? "-" : ExternalAuthPlugin.CONFIG_STORE.path().toString();
     }
 
     private static String sessionText(final AuthSessionManager.Status status) {

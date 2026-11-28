@@ -3,11 +3,13 @@ package ltd.ws01.zenithproxy.auth;
 import com.zenith.util.config.Config;
 import ltd.ws01.zenithproxy.ExternalAuthConfig;
 import ltd.ws01.zenithproxy.ExternalAuthConfigLoader;
+import ltd.ws01.zenithproxy.ExternalAuthConfigStore;
 import ltd.ws01.zenithproxy.ExternalAuthEnv;
 import ltd.ws01.zenithproxy.ExternalAuthPlugin;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -35,7 +37,7 @@ import static com.zenith.Globals.saveConfigAsync;
  */
 public final class AuthSessionManager {
 
-    /** 密码环境变量：配置里留空时从这里取，避免明文写进 plugins/config。 */
+    /** 密码环境变量：配置里留空时从这里取，避免明文写进配置文件。 */
     public static final String PASSWORD_ENV = "ZP_EXT_AUTH_PASSWORD";
 
     private final Object authLock = new Object();
@@ -63,6 +65,12 @@ public final class AuthSessionManager {
     /** 配置文件 + 环境变量覆盖后的有效配置；启动和 reload 时重建。 */
     private volatile ExternalAuthConfig effectiveConfig;
     private volatile List<String> activeEnvOverrides = List.of();
+
+    /** 插件接管前的 ZenithProxy 身份，用于运行期关闭时恢复。 */
+    private volatile boolean identitySnapshotTaken;
+    private Config.Authentication.AccountType originalAccountType = Config.Authentication.AccountType.DEVICE_CODE;
+    private String originalUsername = "Unknown";
+    private UUID originalOfflineUUID;
 
     // ------------------------------------------------------------------
     // 配置
@@ -290,33 +298,124 @@ public final class AuthSessionManager {
     }
 
     /**
-     * 从 {@code plugins/config/<plugin_id>.json} 重新加载配置（{@code extauth reload}）。
+     * 从磁盘重新加载配置（{@code extauth reload}）。
      *
-     * <p>加载后会丢弃已缓存的 token（账号 / 地址 / 密码可能都变了），
-     * 并立即按新配置应用身份、后台重新认证。配置不完整时只记录原因，
-     * 不影响代理继续运行。
+     * <p>与文件监听走同一条路径：校验 → 字段覆盖 → 失效 token（仅凭证变化时）→
+     * 应用身份 → 后台认证。配置不完整时只记录原因，不影响代理继续运行。
      */
     public void reloadFromDisk() throws IOException {
-        final ExternalAuthConfig fresh = ExternalAuthConfigLoader.read(ExternalAuthConfigLoader.DEFAULT_PATH);
+        final Path path = ExternalAuthPlugin.CONFIG_STORE == null
+            ? ExternalAuthConfigLoader.DEFAULT_PATH
+            : ExternalAuthPlugin.CONFIG_STORE.path();
+        applyConfig(ExternalAuthConfigLoader.read(path), "manual reload");
+    }
+
+    /**
+     * 应用一份新配置（文件热重载 / 命令重载共用）。
+     *
+     * <p>预检失败时抛 {@link IOException} 且<b>不改动</b>当前配置——
+     * 一个笔误不应该把正在工作的认证配置冲掉。禁用状态（{@code enabled=false}）不预检。
+     *
+     * @param fresh  新解析出的配置（不会被直接持有）
+     * @param source 日志里的来源，例如 {@code "file change"} / {@code "manual reload"}
+     */
+    public synchronized void applyConfig(final ExternalAuthConfig fresh, final String source) throws IOException {
+        Objects.requireNonNull(fresh, "fresh");
         final ExternalAuthConfig raw = rawConfig();
         if (raw == null) throw new IOException("plugin config is not loaded");
+
         // 先按「文件 + 环境变量」预检，写错字段不应该把当前可用的配置冲掉
         final ExternalAuthEnv.Result preview = ExternalAuthEnv.applySystemEnv(fresh);
         final String problem = configurationProblem(preview.config());
         if (preview.config().enabled && problem != null) {
             throw new IOException("refusing to apply unusable config: " + problem);
         }
+
+        final boolean credentialsChanged = credentialsChanged(config(), preview.config());
         ExternalAuthConfigLoader.copyInto(raw, fresh);
         refreshEffectiveConfig();
-        invalidate();
+
         final ExternalAuthConfig effective = config();
         if (effective == null || !effective.enabled) {
-            LOG().info("external auth: config reloaded, plugin disabled");
+            restoreOriginalIdentity();
+            LOG().info("external auth: config reloaded ({}), plugin disabled", source);
             return;
         }
-        LOG().info("external auth: config reloaded from {}", ExternalAuthConfigLoader.DEFAULT_PATH);
+        if (credentialsChanged) {
+            invalidate();
+            LOG().info("external auth: config reloaded ({}), credentials changed; token cache discarded", source);
+        } else {
+            LOG().info("external auth: config reloaded ({})", source);
+        }
         applyStartupIdentity();
+        if (cachedSession() == null) restorePersistedToken();
         warmUpAsync();
+    }
+
+    /**
+     * 运行期开关（{@code extauth on/off}）：改内存 → 立即落盘 → 按需应用。
+     *
+     * <p>关闭时只停止接管新登录，不删除 token；同时把 ZenithProxy 的
+     * {@code authentication} 恢复成插件接管前的快照。
+     *
+     * @throws IOException 配置无法保存
+     */
+    public synchronized void setEnabled(final boolean enabled) throws IOException {
+        final ExternalAuthConfig raw = rawConfig();
+        if (raw == null) throw new IOException("plugin config is not loaded");
+        if (raw.enabled == enabled) {
+            refreshEffectiveConfig();
+            return;
+        }
+        final ExternalAuthConfigStore store = ExternalAuthPlugin.CONFIG_STORE;
+        if (store == null) throw new IOException("config store is not initialized");
+
+        raw.enabled = enabled;
+        store.save(raw);
+        refreshEffectiveConfig();
+
+        if (!enabled) {
+            if (isEnabled()) {
+                LOG().warn("external auth: JSON enabled=false but effective state is still enabled "
+                    + "(check {} environment override)", ExternalAuthEnv.ENABLED);
+                return;
+            }
+            restoreOriginalIdentity();
+            LOG().info("external auth: disabled at runtime; new logins use ZenithProxy's built-in auth");
+        } else if (!isEnabled()) {
+            LOG().warn("external auth: JSON enabled=true but effective state is still disabled "
+                + "(check {} environment override)", ExternalAuthEnv.ENABLED);
+        } else {
+            final String problem = configurationProblem();
+            if (problem != null) {
+                LOG().warn("external auth: enabled but not usable yet: {}", problem);
+            } else {
+                applyStartupIdentity();
+                if (cachedSession() == null) restorePersistedToken();
+                warmUpAsync();
+                LOG().info("external auth: enabled at runtime");
+            }
+        }
+    }
+
+    /** token 缓存文件路径（日志 / status 使用）。 */
+    public Path tokenPath() {
+        return tokenStore.path();
+    }
+
+    /**
+     * 只有会影响认证结果的字段变化才需要丢弃 token / 客户端缓存。
+     * 单纯切换 {@code enabled}、改日志开关不应让用户重新认证。
+     */
+    private static boolean credentialsChanged(final ExternalAuthConfig before, final ExternalAuthConfig after) {
+        if (before == null || after == null) return true;
+        return !Objects.equals(before.apiBaseUrl, after.apiBaseUrl)
+            || !Objects.equals(before.username, after.username)
+            || !Objects.equals(before.password, after.password)
+            || !Objects.equals(before.clientToken, after.clientToken)
+            || before.httpTimeoutSeconds != after.httpTimeoutSeconds
+            || before.useConnectionProxy != after.useConnectionProxy
+            || before.persistToken != after.persistToken;
     }
 
     private YggdrasilClient client() throws YggdrasilException {
@@ -536,6 +635,7 @@ public final class AuthSessionManager {
      */
     public void applyStartupIdentity() {
         if (!isActive()) return;
+        captureIdentityOnce();
         final String username = config().username;
         final Config.Authentication authentication = CONFIG.authentication;
         boolean changed = false;
@@ -565,6 +665,7 @@ public final class AuthSessionManager {
      * 这里只是保证登录完成前、以及下一次重连时用对名字和 UUID。
      */
     private void applyIdentity(final AuthSession authenticated) {
+        captureIdentityOnce();
         final Config.Authentication authentication = CONFIG.authentication;
         boolean changed = false;
         if (authentication.accountType != Config.Authentication.AccountType.OFFLINE) {
@@ -580,6 +681,46 @@ public final class AuthSessionManager {
             changed = true;
         }
         if (changed) saveConfigAsync();
+    }
+
+    /**
+     * 第一次真正接管身份前，记下 ZenithProxy 原本的认证配置。
+     *
+     * <p>运行期 {@code extauth off} 时用它恢复，避免留下
+     * {@code OFFLINE} + 外置角色名，导致内置认证也登不上。
+     */
+    private void captureIdentityOnce() {
+        if (identitySnapshotTaken) return;
+        synchronized (authLock) {
+            if (identitySnapshotTaken) return;
+            final Config.Authentication authentication = CONFIG.authentication;
+            originalAccountType = authentication.accountType;
+            originalUsername = authentication.username;
+            originalOfflineUUID = authentication.offlineUUID;
+            identitySnapshotTaken = true;
+        }
+    }
+
+    /** 恢复插件接管前的身份；没有快照（从未接管过）时什么也不做。 */
+    private void restoreOriginalIdentity() {
+        final boolean changed;
+        synchronized (authLock) {
+            if (!identitySnapshotTaken) return;
+            final Config.Authentication authentication = CONFIG.authentication;
+            changed = authentication.accountType != originalAccountType
+                || !Objects.equals(authentication.username, originalUsername)
+                || !Objects.equals(authentication.offlineUUID, originalOfflineUUID);
+            if (changed) {
+                authentication.accountType = originalAccountType;
+                authentication.username = originalUsername;
+                authentication.offlineUUID = originalOfflineUUID;
+            }
+        }
+        if (changed) {
+            LOG().info("external auth: restored authentication identity (accountType={}, username='{}')",
+                originalAccountType, originalUsername);
+            saveConfigAsync();
+        }
     }
 
     private static String blankToNull(final String value) {

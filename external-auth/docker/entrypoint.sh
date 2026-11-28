@@ -45,7 +45,7 @@ if [ -z "${ZENITH_CONFIG_client_autoConnect:-}" ] && [ -n "${MC_AUTO_CONNECT:-}"
     export ZENITH_CONFIG_client_autoConnect="$MC_AUTO_CONNECT"
 fi
 
-mkdir -p "$ZP_HOME/plugins/config" "$ZP_HOME/launcher"
+mkdir -p "$ZP_HOME/plugins" "$ZP_HOME/config/external-auth" "$ZP_HOME/launcher"
 
 # Copy a file only when the destination is missing or empty. Existing files are
 # treated as user state (including launcher/proxy updates).

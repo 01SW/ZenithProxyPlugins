@@ -130,39 +130,47 @@ public final class JsonConfigFile<T> {
             onError.accept(new IOException("config file has no parent: " + file));
             return;
         }
+        final WatchService watchService;
+        try {
+            Files.createDirectories(dir);
+            watchService = FileSystems.getDefault().newWatchService();
+            dir.register(watchService,
+                StandardWatchEventKinds.ENTRY_CREATE,
+                StandardWatchEventKinds.ENTRY_MODIFY);
+        } catch (final Exception e) {
+            onError.accept(e);
+            return;
+        }
+        // 注册在调用线程完成：watch() 返回后立刻写文件也不会漏事件。
         Thread.ofPlatform()
             .daemon(true)
             .name("plugin-config-watch:" + file.getFileName())
-            .start(() -> watchLoop(dir, onChange, onError));
+            .start(() -> watchLoop(watchService, onChange, onError));
     }
 
-    private void watchLoop(final Path dir, final Consumer<T> onChange, final Consumer<Exception> onError) {
-        try {
-            Files.createDirectories(dir);
-            try (WatchService watchService = FileSystems.getDefault().newWatchService()) {
-                dir.register(watchService,
-                    StandardWatchEventKinds.ENTRY_CREATE,
-                    StandardWatchEventKinds.ENTRY_MODIFY);
-                while (!Thread.currentThread().isInterrupted()) {
-                    final WatchKey key = watchService.take();
-                    boolean relevant = false;
-                    for (final var event : key.pollEvents()) {
-                        if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-                            relevant = true;
-                            continue;
-                        }
-                        final Object context = event.context();
-                        if (context instanceof Path changed && changed.getFileName().equals(file.getFileName())) {
-                            relevant = true;
-                        }
+    private void watchLoop(final WatchService watchService,
+                           final Consumer<T> onChange,
+                           final Consumer<Exception> onError) {
+        try (watchService) {
+            while (!Thread.currentThread().isInterrupted()) {
+                final WatchKey key = watchService.take();
+                boolean relevant = false;
+                for (final var event : key.pollEvents()) {
+                    if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
+                        relevant = true;
+                        continue;
                     }
-                    key.reset();
-                    if (!relevant) continue;
-
-                    Thread.sleep(DEBOUNCE_MILLIS);
-                    drain(watchService);
-                    reload(onChange, onError);
+                    final Object context = event.context();
+                    if (context instanceof Path changed && changed.getFileName().equals(file.getFileName())) {
+                        relevant = true;
+                    }
                 }
+                key.reset();
+                if (!relevant) continue;
+
+                Thread.sleep(DEBOUNCE_MILLIS);
+                drain(watchService);
+                reload(onChange, onError);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();

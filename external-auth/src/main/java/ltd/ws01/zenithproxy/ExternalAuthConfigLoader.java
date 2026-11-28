@@ -2,6 +2,7 @@ package ltd.ws01.zenithproxy;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
+import ltd.ws01.zenithproxy.suite.config.PluginPaths;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -10,11 +11,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * 从磁盘重新读取插件配置（{@code extauth reload}）。
+ * 从磁盘重新读取插件配置（{@code extauth reload} 与文件热重载）。
  *
  * <p>与 {@code PluginManager} 的加载不同，这里<b>不替换配置实例</b>：
- * PluginManager 持有 {@code registerConfig} 返回的实例用于后续保存，
- * 如果换成新对象，保存时会把旧内容写回去，造成配置分叉。所以只做字段覆盖。
+ * 插件持有稳定实例用于后续保存，如果换成新对象，热重载与命令保存会互相覆盖，
+ * 造成配置分叉。所以只做字段覆盖。
  *
  * <p>解析器刻意用自己的 Gson，而不是 {@code Globals.GSON}：
  * 配置字段全是基础类型，不需要代理进程的适配器，也让这个类可以独立单元测试。
@@ -23,9 +24,8 @@ public final class ExternalAuthConfigLoader {
 
     private static final Gson GSON = new Gson();
 
-    /** {@code plugins/config/<plugin_id>.json}，与 PluginManager 的解析规则一致。 */
-    public static final Path DEFAULT_PATH =
-        Path.of("plugins", "config", BuildConstants.PLUGIN_ID + ".json");
+    /** {@code config/<plugin_id>/config.json}，与 {@link PluginPaths} 的约定一致。 */
+    public static final Path DEFAULT_PATH = PluginPaths.configFile(BuildConstants.PLUGIN_ID);
 
     private ExternalAuthConfigLoader() {}
 

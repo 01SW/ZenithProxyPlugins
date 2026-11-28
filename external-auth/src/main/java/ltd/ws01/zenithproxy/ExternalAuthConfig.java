@@ -1,7 +1,9 @@
 package ltd.ws01.zenithproxy;
 
 /**
- * 插件配置，序列化为 {@code plugins/config/external-auth.json}（GSON）。
+ * 插件配置，序列化为 {@code config/external-auth/config.json}（GSON）。
+ *
+ * <p>路径由 {@code PluginPaths} 统一约定；保存走 {@code JsonConfigFile}（原子写 + 0600）。
  *
  * <p>字段全部为基础类型，避免自定义序列化器。
  *
@@ -10,7 +12,12 @@ package ltd.ws01.zenithproxy;
  */
 public class ExternalAuthConfig {
 
-    /** 总开关。关闭时插件完全不介入登录流程，ZenithProxy 保持原有认证行为。 */
+    /**
+     * 总开关。关闭时插件完全不介入登录流程，ZenithProxy 保持原有认证行为。
+     *
+     * <p>运行期可改文件（自动热重载）或用 {@code extauth on/off}；
+     * 关闭时会把 {@code CONFIG.authentication} 恢复成插件接管前的快照。
+     */
     public boolean enabled = true;
 
     /**
@@ -50,7 +57,7 @@ public class ExternalAuthConfig {
     public boolean autoRefreshToken = true;
 
     /**
-     * 是否把 accessToken 持久化到 {@code plugins/config/external-auth-token.json}（权限 0600）。
+     * 是否把 accessToken 持久化到 {@code config/external-auth/token.json}（权限 0600）。
      *
      * <p>作用是重启后跳过 authenticate 直接恢复会话；文件里是明文 bearer token，
      * 拿到它等价于拿到该账号的 join 能力。不需要的话设 {@code false}。

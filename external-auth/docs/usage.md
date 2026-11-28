@@ -23,7 +23,7 @@
 2. **第一次启动** ZenithProxy。插件会加载并生成：
 
 ```
-plugins/config/external-auth.json
+config/external-auth/config.json
 ```
 
 3. 此时配置还是空的，插件**不会**接管登录，日志会提示：
@@ -33,13 +33,13 @@ external auth is enabled but not usable yet: apiBaseUrl is empty.
 The plugin will leave authentication to ZenithProxy until this is fixed.
 ```
 
-4. 按 §3 填配置，然后重启代理或执行 `extauth reload`。
+4. 按 §3 填配置，**保存即可**（插件自动热重载）；也可以执行 `extauth reload` 或重启代理。
 
 > 仓库内提供了初始配置模板：[examples/external-auth.json](../examples/external-auth.json)
 >
 > ```bash
-> mkdir -p plugins/config
-> cp examples/external-auth.json plugins/config/external-auth.json
+> mkdir -p config/external-auth
+> cp examples/external-auth.json config/external-auth/config.json
 > ```
 
 ---
@@ -48,7 +48,7 @@ The plugin will leave authentication to ZenithProxy until this is fixed.
 
 ### 3.1 配置认证服务器
 
-编辑 `plugins/config/external-auth.json`：
+编辑 `config/external-auth/config.json`：
 
 ```json
 {
@@ -135,7 +135,7 @@ extauth status
 | `clientToken` | `""` | 可留空；留空时由服务端生成，refresh 仍可用 |
 | `httpTimeoutSeconds` | `10` | 单次认证 HTTP 超时（秒），必须 ≥ 1 |
 | `autoRefreshToken` | `true` | join 被 401/403 拒绝时 refresh，失败再完整认证并重试一次 |
-| `persistToken` | `true` | 把 accessToken 存到 `plugins/config/external-auth-token.json`（0600） |
+| `persistToken` | `true` | 把 accessToken 存到 `config/external-auth/token.json`（0600） |
 | `useConnectionProxy` | `false` | 认证请求跟随 ZenithProxy 的 `client.connectionProxy`（见 §7） |
 | `logLoginPackets` | `true` | 打印 `[hello] ...` 联调日志；稳定后可关 |
 
@@ -174,7 +174,7 @@ extauth status
 
 ### 纯环境变量示例
 
-`plugins/config/external-auth.json` 保持默认/为空即可：
+`config/external-auth/config.json` 保持默认/为空即可：
 
 ```bash
 export ZP_EXT_AUTH_API_URL='https://login.example.com/authlib-injector'
@@ -191,7 +191,7 @@ export ZP_EXT_AUTH_PERSIST_TOKEN='true'
 `persistToken=true` 时，认证/refresh 成功后会写入：
 
 ```
-plugins/config/external-auth-token.json
+config/external-auth/token.json
 ```
 
 - 权限尽量设为 `0600`（POSIX）
@@ -202,7 +202,7 @@ plugins/config/external-auth-token.json
 - 不需要时设 `persistToken=false`，或执行 `extauth reset`
 
 > 文件里是**明文 bearer token**。共享目录、备份、容器镜像中注意不要泄露；
-> Docker 场景请把 `plugins/config/` 放在持久化 volume 中，并限制目录权限。
+> Docker 场景请把 `config/external-auth/` 放在持久化 volume 中，并限制目录权限。
 
 ---
 
@@ -223,7 +223,7 @@ plugins/config/external-auth-token.json
 ```
 
 ```json
-// plugins/config/external-auth.json
+// config/external-auth/config.json
 "useConnectionProxy": true
 ```
 
@@ -244,7 +244,8 @@ plugins/config/external-auth-token.json
 | `extauth status` | 配置、token、代理、认证 / join 延迟、最后一次错误。不发网络请求 |
 | `extauth test` | 强制重新认证，验证地址 / 账号 / 密码 |
 | `extauth refresh` | refresh token，失败则完整重新认证 |
-| `extauth reload` | 重新读取 `plugins/config/external-auth.json`（环境变量不会变）；丢弃旧 token 并重新认证 |
+| `extauth on` / `off` | 运行期开关；立即写入 JSON。关闭时恢复接管前的认证身份 |
+| `extauth reload` | 手动重读 `config/external-auth/config.json`（文件监听的兜底）；凭证变化时才丢弃旧 token |
 | `extauth reset` | 丢弃内存 token 并删除 token 文件 |
 
 ---
@@ -306,7 +307,7 @@ docker compose logs -f
 
 **把 jar 放进 `plugins/` 就能自动登录吗？**
 不能。第一次启动只生成空配置，必须填 `apiBaseUrl` / `username` / 密码（或设置环境变量），
-然后重启或 `extauth reload`。
+保存即可（自动热重载），也可以 `extauth reload` 或重启。
 
 **控制者（玩家）也能用外置账号登录代理吗？**
 不能。本插件的范围是「代理 → 目标服」这一条链路。玩家登录代理仍走 Mojang `hasJoined`；
@@ -316,7 +317,7 @@ docker compose logs -f
 不需要。offline-mode 不会下发 `shouldAuthenticate=true`，插件会原样放行。
 
 **可以同时配置多个外置账号吗？**
-一个插件实例对应一个 bot 身份。切换账号：修改 `username`/密码后 `extauth reload`，
+一个插件实例对应一个 bot 身份。切换账号：修改 `username`/密码后保存（自动重载）或 `extauth reload`，
 插件会丢弃旧 token 并重新认证。
 
 **token 文件可以拷贝到别的机器吗？**
