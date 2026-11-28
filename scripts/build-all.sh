@@ -15,7 +15,7 @@ export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$ROOT/.gradle-home}"
 
 shopt -s nullglob
 plugins=()
-for dir in "$ROOT"/*/; do
+for dir in "$ROOT"/plugins-src/*/; do
     [ -x "$dir/gradlew" ] || continue
     plugins+=("$dir")
 done

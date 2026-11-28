@@ -26,7 +26,7 @@ TARGET="$(cd "$TARGET" && pwd)"
 
 shopt -s nullglob
 installed=0
-for dir in "$ROOT"/*/; do
+for dir in "$ROOT"/plugins-src/*/; do
     [ -x "$dir/gradlew" ] || continue
     name="$(basename "$dir")"
     jar_glob="$dir"build/libs/*.jar

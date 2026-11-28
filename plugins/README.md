@@ -18,5 +18,5 @@ scripts/install.sh /path/to/zenithproxy-workdir
 或手动：
 
 ```bash
-cp external-auth/build/libs/ZenithProxyExternalAuth-*.jar <工作目录>/plugins/
+cp plugins-src/external-auth/build/libs/ZenithProxyExternalAuth-*.jar <工作目录>/plugins/
 ```

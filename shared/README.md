@@ -1,12 +1,12 @@
 # shared/
 
 多个插件共用的少量源码。**不是**独立 Gradle 工程，也没有自己的 jar；
-每个插件的 `build.gradle.kts` 通过 `sourceSets` 把它编译进自己的 jar：
+每个插件的 `build.gradle.kts`（位于 `plugins-src/<id>/`）通过 `sourceSets` 把它编译进自己的 jar：
 
 ```kotlin
 sourceSets {
-    main { java.srcDir(file("../shared/src/main/java")) }
-    test { java.srcDir(file("../shared/src/test/java")) }
+    main { java.srcDir(file("../../shared/src/main/java")) }
+    test { java.srcDir(file("../../shared/src/test/java")) }
 }
 ```
 

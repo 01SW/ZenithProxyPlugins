@@ -20,7 +20,7 @@
 
 | 插件 | 版本 | 说明 | 配置 / 命令 |
 |---|---|---|---|
-| [external-auth](external-auth/) | 0.7.0 | 外置登录：用 Drasl / authlib-injector 账号完成 bot 的 `authenticate` + `join`，替代 Mojang 登录 | `config/external-auth/config.json`；`extauth status\|on\|off\|reload\|test\|refresh\|reset` |
+| [external-auth](plugins-src/external-auth/) | 0.7.0 | 外置登录：用 Drasl / authlib-injector 账号完成 bot 的 `authenticate` + `join`，替代 Mojang 登录 | `config/external-auth/config.json`；`extauth status\|on\|off\|reload\|test\|refresh\|reset` |
 | raid-support | 规划中 | 袭击农场：死亡回位捡装备 + 药水补给 | 待实现，见 [docs/raid-farm.md](docs/raid-farm.md) |
 
 ---
@@ -30,18 +30,19 @@
 ```text
 ZenithProxyPlugins/
 ├── README.md
-├── external-auth/              # 插件 1：独立 Gradle 工程 + 自带 gradlew
-│   ├── build.gradle.kts
-│   ├── gradle.properties       # plugin_id / plugin_version / mc
-│   ├── src/main/java/...
-│   └── docs/                   # 插件自己的设计与使用文档
+├── plugins-src/                # 插件源码：一个插件一个子目录
+│   └── external-auth/          # 插件 1：独立 Gradle 工程 + 自带 gradlew
+│       ├── build.gradle.kts
+│       ├── gradle.properties   # plugin_id / plugin_version / mc
+│       ├── src/main/java/...
+│       └── docs/               # 插件自己的设计与使用文档
 ├── shared/                     # 多个插件共用的少量源码（编译进各插件 jar）
 │   └── src/main/java/ltd/ws01/zenithproxy/suite/...
 ├── config/                     # 统一配置根目录：一个插件一个子目录
 │   ├── README.md
 │   └── external-auth/
 │       └── config.example.json
-├── plugins/                    # 运行时插件 jar（git 忽略）
+├── plugins/                    # 运行时插件 jar（ZenithProxy 固定读取，git 忽略）
 ├── scripts/
 │   ├── build-all.sh
 │   └── install.sh
@@ -52,6 +53,11 @@ ZenithProxyPlugins/
     └── raid-farm.md            # 袭击农场方案（后续开发）
 ```
 
+> **为什么插件源码在 `plugins-src/` 而不是根目录？**
+> 根目录只放仓库级设施（`shared/`、`config/`、`docs/`、`scripts/` 等），
+> 新增插件只会在 `plugins-src/` 下多一个目录，不会让根目录膨胀。
+> `plugins/` 是 ZenithProxy 写死的**运行时** jar 目录，和源码严格分开。
+
 ---
 
 ## 构建
@@ -61,13 +67,13 @@ ZenithProxyPlugins/
 scripts/build-all.sh
 
 # 单个插件
-cd external-auth && ./gradlew build
+cd plugins-src/external-auth && ./gradlew build
 ```
 
 产物：
 
 ```text
-external-auth/build/libs/ZenithProxyExternalAuth-0.7.0.jar
+plugins-src/external-auth/build/libs/ZenithProxyExternalAuth-0.7.0.jar
 ```
 
 构建脚本默认把 Gradle 缓存放在仓库内 `.gradle-home/`（已被 git 忽略），
@@ -76,7 +82,7 @@ external-auth/build/libs/ZenithProxyExternalAuth-0.7.0.jar
 ### 测试
 
 ```bash
-cd external-auth && ./gradlew test
+cd plugins-src/external-auth && ./gradlew test
 ```
 
 单元测试不联网、不启动代理进程。
@@ -104,12 +110,12 @@ ZenithProxy 的工作目录布局（`config/` 与 `plugins/` 都相对于**启�
 ```bash
 scripts/install.sh /path/to/zenithproxy-workdir
 # 等价于：
-cp external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
+cp plugins-src/external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
 ```
 
 首次启动会生成空的 `config/external-auth/config.json`，填入
 `apiBaseUrl` / `username` / `password`（或使用环境变量）后**保存即可**（0.2–0.5 秒自动热重载），
-也可以执行 `extauth reload` 或重启。详见 [external-auth/docs/usage.md](external-auth/docs/usage.md)。
+也可以执行 `extauth reload` 或重启。详见 [external-auth/docs/usage.md](plugins-src/external-auth/docs/usage.md)。
 
 ---
 
@@ -145,7 +151,7 @@ cp external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
 
 ## 新增插件
 
-1. 在仓库根下新建目录，复制一个现有插件的 wrapper 与 `build.gradle.kts`；
+1. 在 `plugins-src/<plugin-id>/` 下新建目录，复制一个现有插件的 wrapper 与 `build.gradle.kts`；
 2. `gradle.properties` 改 `plugin_name` / `plugin_id` / `plugin_version`；
 3. 在 `config/<plugin-id>/` 放 `config.example.json`；
 4. 用 `shared/` 里的配置工具读写 `config/<plugin-id>/config.json`，实现 `enabled` 与热重载；
@@ -161,4 +167,4 @@ cp external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
 - [docs/config.md](docs/config.md) — 配置目录、热重载、开关语义
 - [docs/repo-layout.md](docs/repo-layout.md) — 仓库结构与构建方式
 - [docs/raid-farm.md](docs/raid-farm.md) — 袭击农场落地方案（下一阶段）
-- [external-auth/README.md](external-auth/README.md) — 外置登录插件说明
+- [external-auth/README.md](plugins-src/external-auth/README.md) — 外置登录插件说明

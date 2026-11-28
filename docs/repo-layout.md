@@ -14,14 +14,15 @@
 
 ```text
 ZenithProxyPlugins/
-├── external-auth/                 # 插件：独立 Gradle 工程
-│   ├── build.gradle.kts           # 引入 ../shared 源码
-│   ├── gradle.properties          # plugin_name / plugin_id / plugin_version / mc
-│   ├── gradlew, gradle/wrapper/   # 每个插件自带（约 60 KB）
-│   ├── src/main/java/ltd/ws01/...
-│   ├── src/test/java/...
-│   ├── docs/                      # 插件自己的文档
-│   └── Dockerfile ...             # 插件自己的容器化文件（可选）
+├── plugins-src/                   # 所有插件源码（根目录不逐个堆插件）
+│   └── external-auth/             # 插件：独立 Gradle 工程
+│       ├── build.gradle.kts       # 引入 ../../shared 源码
+│       ├── gradle.properties      # plugin_name / plugin_id / plugin_version / mc
+│       ├── gradlew, gradle/wrapper/  # 每个插件自带（约 60 KB）
+│       ├── src/main/java/ltd/ws01/...
+│       ├── src/test/java/...
+│       ├── docs/                  # 插件自己的文档
+│       └── Dockerfile ...         # 插件自己的容器化文件（可选）
 ├── shared/
 │   └── src/main/java/ltd/ws01/zenithproxy/suite/config/
 │       ├── PluginPaths.java       # config/<id>/ 路径
@@ -40,8 +41,8 @@ ZenithProxyPlugins/
 
 ```kotlin
 sourceSets {
-    main { java.srcDir(file("../shared/src/main/java")) }
-    test { java.srcDir(file("../shared/src/test/java")) }
+    main { java.srcDir(file("../../shared/src/main/java")) }
+    test { java.srcDir(file("../../shared/src/test/java")) }
 }
 ```
 
@@ -67,7 +68,7 @@ sourceSets {
 ```bash
 scripts/build-all.sh                 # 所有插件
 scripts/build-all.sh --offline       # 透传 Gradle 参数
-cd external-auth && ./gradlew build  # 单个
+cd plugins-src/external-auth && ./gradlew build  # 单个
 ```
 
 脚本默认：
@@ -81,7 +82,7 @@ export GRADLE_USER_HOME="$ROOT/.gradle-home"
 产物：
 
 ```text
-<plugin>/build/libs/<plugin_name>-<plugin_version>.jar
+plugins-src/<plugin>/build/libs/<plugin_name>-<plugin_version>.jar
 ```
 
 ## 5. 安装

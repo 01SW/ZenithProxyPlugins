@@ -82,7 +82,7 @@ config/
 
 ## 5. 环境变量
 
-外置登录支持 `ZP_EXT_AUTH_*`（见 [external-auth/docs/usage.md](../external-auth/docs/usage.md)）：
+外置登录支持 `ZP_EXT_AUTH_*`（见 [external-auth/docs/usage.md](../plugins-src/external-auth/docs/usage.md)）：
 
 - 优先级：非空环境变量 > JSON；
 - 环境变量**不会**写回 JSON；

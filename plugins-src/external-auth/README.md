@@ -134,7 +134,7 @@ extauth status
 > [docs/docker-user.md](docs/docker-user.md)，里面只有“填哪些参数、怎么启动、怎么排查”。
 > 构建参数、volume 实现、升级细节看 [docs/docker.md](docs/docker.md)。
 
-仓库内构建/开发时：
+仓库内构建/开发时（命令在 `plugins-src/external-auth/` 目录执行）：
 
 ```bash
 cp .env.example .env      # 填目标服、外置认证地址、角色名、密码

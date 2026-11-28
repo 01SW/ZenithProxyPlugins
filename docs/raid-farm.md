@@ -1,6 +1,8 @@
 > **归档说明（2026-11-29）**：本文是袭击农场方案，尚未实现。
 > 基础插件与仓库设施（`external-auth` 0.7.0、`config/<id>/`、热重载、开关）已完成；
 > 下一步按第 3 节实现 `raid-support`。文中 `zenith-plugins` 指本仓库。
+> 仓库实际结构以根 README 为准：插件源码在 `plugins-src/<id>/`，运行期 jar 在 `plugins/`；
+> 第 4 节里的根目录布局是当时的规划，仅作历史参考。
 
 # ZenithProxy 袭击农场落地方案 + 插件仓库规划
 
