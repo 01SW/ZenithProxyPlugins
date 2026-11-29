@@ -40,7 +40,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-`.env` 至少需要：
+从零启动时 `.env` 至少需要：
 
 ```dotenv
 MC_SERVER_ADDRESS=YOUR_SERVER_ADDRESS
@@ -61,6 +61,9 @@ ZP_FOOD_STASH_Z=-20
 ```
 
 > **不要把 `.env` 提交到 git**，里面是密码。仓库只提交 `.env.example`。
+>
+> 如果复用已有的 `config.json` / `config/`（见下文 bind mount），这些变量可以留空，
+> 插件会直接从挂载的文件读取。
 
 ## 环境变量
 

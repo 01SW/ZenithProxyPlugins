@@ -17,13 +17,13 @@ services:
       # - ./config:/opt/ZenithProxy/config
     environment:
       # ---- target server ----
-      MC_SERVER_ADDRESS: "${MC_SERVER_ADDRESS:?set MC_SERVER_ADDRESS in .env}"
+      MC_SERVER_ADDRESS: "${MC_SERVER_ADDRESS:-}"
       MC_SERVER_PORT: "${MC_SERVER_PORT:-25565}"
-      MC_AUTO_CONNECT: "${MC_AUTO_CONNECT:-true}"
+      MC_AUTO_CONNECT: "${MC_AUTO_CONNECT:-}"
 
       # ---- external-auth plugin ----
-      ZP_EXT_AUTH_API_URL: "${ZP_EXT_AUTH_API_URL:?set ZP_EXT_AUTH_API_URL in .env}"
-      ZP_EXT_AUTH_USERNAME: "${ZP_EXT_AUTH_USERNAME:?set ZP_EXT_AUTH_USERNAME in .env}"
+      ZP_EXT_AUTH_API_URL: "${ZP_EXT_AUTH_API_URL:-}"
+      ZP_EXT_AUTH_USERNAME: "${ZP_EXT_AUTH_USERNAME:-}"
       ZP_EXT_AUTH_PASSWORD: "${ZP_EXT_AUTH_PASSWORD:-}"
 
       # ---- raid-support plugin ----
