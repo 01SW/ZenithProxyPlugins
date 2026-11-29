@@ -1,0 +1,32 @@
+{
+  "enabled": true,
+  "debug": false,
+  "deathRecovery": {
+    "enabled": true,
+    "pathTimeoutSeconds": 15,
+    "collectTicks": 40,
+    "retries": 2,
+    "respawnTimeoutTicks": 200,
+    "postRespawnDelayTicks": 30
+  },
+  "potionRestock": {
+    "enabled": true,
+    "minPotions": 2,
+    "withdrawSlots": 6,
+    "cooldownSeconds": 30,
+    "failureCooldownSeconds": 5,
+    "emptyStashCooldownSeconds": 300,
+    "omenSettleTicks": 5,
+    "openTimeoutTicks": 100,
+    "contentSettleTicks": 10,
+    "withdrawTimeoutTicks": 100,
+    "closeTimeoutTicks": 60,
+    "startupGraceTicks": 60
+  },
+  "stash": {
+    "enabled": false,
+    "x": 0,
+    "y": 64,
+    "z": 0
+  }
+}

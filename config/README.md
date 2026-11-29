@@ -4,9 +4,13 @@
 
 ```text
 config/
-└── external-auth/
-    ├── config.json        # 运行时配置（含密码，已在 .gitignore 中排除）
-    └── token.json         # 可选：外置登录 token 缓存（0600，已排除）
+├── external-auth/
+│   ├── config.json        # 运行时配置（含密码，已在 .gitignore 中排除）
+│   └── token.json         # 可选：外置登录 token 缓存（0600，已排除）
+├── raid-support/
+│   └── config.json        # 运行时配置（含药水箱坐标）
+└── food-restock/
+    └── config.json        # 运行时配置（含食物箱坐标）
 ```
 
 ## 约定
@@ -19,6 +23,8 @@ config/
    文件保存后约 0.2–0.5 秒自动重载。非法 JSON 或不可用配置会被拒绝并保留上一份可用配置。
 4. **命令**：每个插件提供自己的开关/重载命令。当前：
    - `extauth on` / `extauth off` / `extauth reload` / `extauth status`
+   - `raidSupport on` / `raidSupport off` / `raidSupport reload` / `raidSupport status` / `raidSupport now`
+   - `foodRestock on` / `foodRestock off` / `foodRestock reload` / `foodRestock status` / `foodRestock now`
 5. **环境变量**：非空环境变量优先级高于 JSON（外置登录用 `ZP_EXT_AUTH_*`）。
    需要整体改配置根目录时设置 `ZP_PLUGIN_CONFIG_DIR`。
 

@@ -16,6 +16,9 @@ sourceSets {
 |---|---|
 | `suite.config.PluginPaths` | `config/<plugin-id>/` 路径约定，支持 `ZP_PLUGIN_CONFIG_DIR` |
 | `suite.config.JsonConfigFile<T>` | JSON 默认值生成、原子保存、0600、`WatchService` 热重载 |
+| `suite.task.TaskCoordinator` | 跨插件容器/寻路租约，处理优先级与抢占 |
+| `suite.inventory.NativeInventoryModules` | 补给期间暂停 AutoEat/AutoOmen/AutoTotem/AutoArmor |
+| `suite.raid.RaidBossBar` | 袭击 bossbar 判定（两个插件共用） |
 
 ## 约束
 

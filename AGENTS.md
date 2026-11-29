@@ -13,8 +13,8 @@ ZenithProxyPlugins 是 [ZenithProxy](https://github.com/rfresh2/ZenithProxy) 的
 
 - 单仓库维护，**每个插件是 `plugins-src/<plugin-id>/` 下的独立 Gradle 工程**；
 - 不 fork / 不修改 ZenithProxy 本体，所有扩展都通过官方 `PluginAPI`（`@Plugin`、`Module`、`Command`）完成；
-- 当前插件：`external-auth`（0.7.0，外置登录）；
-- 规划插件：`raid-support`（袭击农场，方案见 `docs/raid-farm.md`，尚未实现）；
+- 当前插件：`external-auth`（0.7.0，外置登录）、`raid-support`（0.1.0，袭击农场）、`food-restock`（0.1.0，食物补给）；
+- 规划插件：暂无；袭击农场方案见 `docs/raid-farm.md`；
 - 插件只支持 ZenithProxy 的 `java` 通道；native `linux` 通道不能加载外部 jar。
 
 ### 运行时与工具链
@@ -38,22 +38,35 @@ ZenithProxyPlugins/
 ├── AGENTS.md                    # 本文件
 ├── README.md                    # 用户入口：插件清单、构建、部署
 ├── plugins-src/                 # 所有插件源码（新增插件只在这里加目录）
-│   └── external-auth/
+│   ├── external-auth/
+│   │   ├── build.gradle.kts
+│   │   ├── gradle.properties    # plugin_name / plugin_id / plugin_version / mc
+│   │   ├── gradlew, gradle/wrapper/
+│   │   ├── src/main/java/ltd/ws01/zenithproxy/...
+│   │   ├── src/test/java/...
+│   │   ├── docs/                # 插件自己的设计/使用文档
+│   │   ├── examples/            # 配置模板
+│   │   └── Dockerfile ...       # 可选的插件自包含镜像
+│   ├── raid-support/
+│   │   ├── build.gradle.kts
+│   │   ├── gradle.properties
+│   │   ├── src/main/java/ltd/ws01/zenithproxy/raid/...
+│   │   ├── src/test/java/...
+│   │   └── README.md
+│   └── food-restock/
 │       ├── build.gradle.kts
-│       ├── gradle.properties    # plugin_name / plugin_id / plugin_version / mc
-│       ├── gradlew, gradle/wrapper/
-│       ├── src/main/java/ltd/ws01/zenithproxy/...
-│       ├── src/test/java/...
-│       ├── docs/                # 插件自己的设计/使用文档
-│       ├── examples/            # 配置模板
-│       └── Dockerfile ...       # 可选的插件自包含镜像
+│       ├── gradle.properties
+│       ├── src/main/java/ltd/ws01/zenithproxy/food/...
+│       └── README.md
 ├── shared/                      # 多插件共用源码（编译进各插件 jar）
 │   ├── src/main/java/ltd/ws01/zenithproxy/suite/config/
 │   │   ├── PluginPaths.java     # config/<id>/ 路径约定
 │   │   └── JsonConfigFile.java  # 原子读写 + WatchService 热重载
 │   └── src/test/java/...
 ├── config/                      # 运行期配置：config/<plugin-id>/config.json
-│   └── external-auth/config.example.json
+│   ├── external-auth/config.example.json
+│   ├── raid-support/config.example.json
+│   └── food-restock/config.example.json
 ├── plugins/                     # 运行期 jar（ZenithProxy 写死读取，git 忽略）
 ├── scripts/
 │   ├── build-all.sh
@@ -62,7 +75,7 @@ ZenithProxyPlugins/
     ├── plugin-loading.md        # 插件加载/配置/热重载源码调研
     ├── config.md                # 配置与开关约定
     ├── repo-layout.md
-    └── raid-farm.md             # 袭击农场方案（归档）
+    └── raid-farm.md             # 袭击农场方案（实现记录）
 ```
 
 职责边界：
@@ -70,7 +83,7 @@ ZenithProxyPlugins/
 | 目录 | 只放什么 | 不放什么 |
 |---|---|---|
 | `plugins-src/` | 插件源码、构建脚本、测试、插件文档 | 运行期配置、jar 产物 |
-| `shared/` | 无状态、可被多个插件复用的工具类 | 单插件业务逻辑、可变静态状态 |
+| `shared/` | 无状态工具类；唯一例外是 `TaskCoordinator` 的租约单例 | 单插件业务逻辑、其他可变静态状态 |
 | `config/` | 运行期配置、`config.example.json` | 真实密码/token 的入库 |
 | `plugins/` | 最终 jar | 源码、目录嵌套的 jar |
 | `docs/` | 仓库级文档 | 插件私有文档（放插件自己的 `docs/`） |
@@ -99,6 +112,7 @@ ZenithProxyPlugins/
 - 插件配置**不使用** `registerConfig`，由插件自己读写 `config/<plugin-id>/config.json`；
 - 每个插件配置顶层带 `enabled`，由插件在动作发生处判断；
 - 用 `JsonConfigFile` 的 `WatchService` 实现保存即热重载；
+- 多个插件会争用 `Baritone` / `InventoryManager` 时，用 `suite/task/TaskCoordinator` 发租约；
 - `external-auth` 的 codec 常驻，关闭时对每个 hello 包 passthrough，而不是卸载 codec。
 
 ---
@@ -117,6 +131,7 @@ plugins-src/<id>/build.gradle.kts
 
 - `shared/` 修改后必须**重建所有插件**（`scripts/build-all.sh`），否则不同 jar 内嵌的共享类版本会漂移；
 - `shared/` 中**禁止可变静态状态**（单例、缓存、计数器），否则“由哪个 jar 的那份类提供”不可预测；
+  唯一例外是 `suite/task/TaskCoordinator` 的跨插件租约单例，必须保持它只做租约、不带缓存；
 - 插件之间不要互相 `compileOnly` 依赖；需要共享就放 `shared/`。
 
 ### 4.2 external-auth 运行时链路
@@ -412,8 +427,9 @@ scripts/install.sh /path/to/zenithproxy-workdir
 |---|---|
 | 插件加载/配置/热重载源码结论 | `docs/plugin-loading.md` |
 | 配置与开关约定 | `docs/config.md` |
+| 跨插件抢占/恢复设计 | `docs/task-coordination.md` |
 | 仓库结构与新增插件 | `docs/repo-layout.md` |
-| 袭击农场方案（未实现） | `docs/raid-farm.md` |
+| 袭击农场方案（已实现） | `docs/raid-farm.md` |
 | 外置登录使用说明 | `plugins-src/external-auth/README.md` |
 | 外置登录设计 | `plugins-src/external-auth/docs/design.md` |
 | 插件入口 | `plugins-src/external-auth/src/main/java/ltd/ws01/zenithproxy/ExternalAuthPlugin.java` |
@@ -423,9 +439,12 @@ scripts/install.sh /path/to/zenithproxy-workdir
 | 命令 | `.../command/ExternalAuthCommand.java` |
 | 配置路径约定 | `shared/src/main/java/ltd/ws01/zenithproxy/suite/config/PluginPaths.java` |
 | 原子读写 + 热重载 | `shared/src/main/java/ltd/ws01/zenithproxy/suite/config/JsonConfigFile.java` |
-| 配置模板 | `config/external-auth/config.example.json` |
+| 配置模板 | `config/external-auth/config.example.json`、`config/raid-support/config.example.json`、`config/food-restock/config.example.json` |
+| 袭击农场入口/配置/模块/命令 | `plugins-src/raid-support/src/main/java/ltd/ws01/zenithproxy/raid/` |
+| 食物补给入口/配置/模块/命令 | `plugins-src/food-restock/src/main/java/ltd/ws01/zenithproxy/food/` |
+| 跨插件租约 / 原生背包模块暂停 | `shared/src/main/java/ltd/ws01/zenithproxy/suite/task/TaskCoordinator.java`、`.../suite/inventory/NativeInventoryModules.java` |
 | 构建 / 安装 | `scripts/build-all.sh`、`scripts/install.sh` |
-| 插件构建配置 | `plugins-src/external-auth/build.gradle.kts`、`gradle.properties` |
+| 插件构建配置 | `plugins-src/external-auth/build.gradle.kts`、`plugins-src/raid-support/build.gradle.kts`、`plugins-src/food-restock/build.gradle.kts` |
 
 ---
 

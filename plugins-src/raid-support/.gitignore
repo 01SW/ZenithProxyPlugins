@@ -1,0 +1,16 @@
+# 构建 / 运行产物
+.gradle/
+.gradle-home/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+/run/
+/log/
+
+# 本地运行时配置（含坐标不算秘密，但不应跟仓库混在一起）
+/config/
+
+# IDE / OS
+.idea/
+*.iml
+out/
+.DS_Store

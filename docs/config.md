@@ -76,6 +76,14 @@ config/
 | | `extauth on` / `extauth off` | 运行期开关，立即保存到 JSON |
 | | `extauth reload` | 手动重读 JSON |
 | | `extauth test` / `refresh` / `reset` | 认证诊断 |
+| raid-support | `raidSupport status` | 死亡回位/补给状态、药水数量、raid 状态、冷却 |
+| | `raidSupport on` / `raidSupport off` | 运行期开关，立即保存到 JSON |
+| | `raidSupport reload` | 手动重读 JSON |
+| | `raidSupport now` | 强制下一次 tick 尝试补给 |
+| food-restock | `foodRestock status` | 食物数量、饥饿值、状态、冷却、任务锁 |
+| | `foodRestock on` / `foodRestock off` | 运行期开关，立即保存到 JSON |
+| | `foodRestock reload` | 手动重读 JSON |
+| | `foodRestock now` | 强制下一次 tick 尝试补食物 |
 
 命令修改后立即 `save()`，不依赖 ZenithProxy 退出时统一保存
 （`registerConfig` 的保存机制不覆盖插件自管配置）。

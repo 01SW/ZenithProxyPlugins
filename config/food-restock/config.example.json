@@ -1,0 +1,26 @@
+{
+  "enabled": true,
+  "onlyWhenNoRaid": true,
+  "minFoodItems": 16,
+  "withdrawSlots": 1,
+  "cooldownSeconds": 30,
+  "failureCooldownSeconds": 5,
+  "emptyStashCooldownSeconds": 300,
+  "nativeSettleTicks": 5,
+  "startupGraceTicks": 60,
+  "openTimeoutTicks": 100,
+  "contentSettleTicks": 10,
+  "withdrawTimeoutTicks": 100,
+  "closeTimeoutTicks": 60,
+  "foods": [],
+  "excludeFoods": [
+    "golden_apple",
+    "enchanted_golden_apple"
+  ],
+  "stash": {
+    "enabled": false,
+    "x": 0,
+    "y": 64,
+    "z": 0
+  }
+}

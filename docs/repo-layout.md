@@ -15,14 +15,22 @@
 ```text
 ZenithProxyPlugins/
 ├── plugins-src/                   # 所有插件源码（根目录不逐个堆插件）
-│   └── external-auth/             # 插件：独立 Gradle 工程
-│       ├── build.gradle.kts       # 引入 ../../shared 源码
-│       ├── gradle.properties      # plugin_name / plugin_id / plugin_version / mc
-│       ├── gradlew, gradle/wrapper/  # 每个插件自带（约 60 KB）
-│       ├── src/main/java/ltd/ws01/...
-│       ├── src/test/java/...
-│       ├── docs/                  # 插件自己的文档
-│       └── Dockerfile ...         # 插件自己的容器化文件（可选）
+│   ├── external-auth/             # 插件：独立 Gradle 工程
+│   │   ├── build.gradle.kts       # 引入 ../../shared 源码
+│   │   ├── gradle.properties      # plugin_name / plugin_id / plugin_version / mc
+│   │   ├── gradlew, gradle/wrapper/  # 每个插件自带（约 60 KB）
+│   │   ├── src/main/java/ltd/ws01/...
+│   │   ├── src/test/java/...
+│   │   ├── docs/                  # 插件自己的文档
+│   │   └── Dockerfile ...         # 插件自己的容器化文件（可选）
+│   ├── raid-support/              # 插件：袭击农场
+│   │   ├── build.gradle.kts
+│   │   ├── gradle.properties
+│   │   └── src/main/java/ltd/ws01/zenithproxy/raid/...
+│   └── food-restock/              # 插件：食物补给
+│       ├── build.gradle.kts
+│       ├── gradle.properties
+│       └── src/main/java/ltd/ws01/zenithproxy/food/...
 ├── shared/
 │   └── src/main/java/ltd/ws01/zenithproxy/suite/config/
 │       ├── PluginPaths.java       # config/<id>/ 路径

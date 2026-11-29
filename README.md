@@ -21,7 +21,8 @@
 | 插件 | 版本 | 说明 | 配置 / 命令 |
 |---|---|---|---|
 | [external-auth](plugins-src/external-auth/) | 0.7.0 | 外置登录：用 Drasl / authlib-injector 账号完成 bot 的 `authenticate` + `join`，替代 Mojang 登录 | `config/external-auth/config.json`；`extauth status\|on\|off\|reload\|test\|refresh\|reset` |
-| raid-support | 规划中 | 袭击农场：死亡回位捡装备 + 药水补给 | 待实现，见 [docs/raid-farm.md](docs/raid-farm.md) |
+| [raid-support](plugins-src/raid-support/) | 0.1.0 | 袭击农场：死亡回位捡装备 + 不祥之瓶补给 | `config/raid-support/config.json`；`raidSupport status\|now\|on\|off\|reload` |
+| [food-restock](plugins-src/food-restock/) | 0.1.0 | 食物补给：背包食物不足时从指定箱子取一组食物 | `config/food-restock/config.json`；`foodRestock status\|now\|on\|off\|reload` |
 
 ---
 
@@ -31,16 +32,27 @@
 ZenithProxyPlugins/
 ├── README.md
 ├── plugins-src/                # 插件源码：一个插件一个子目录
-│   └── external-auth/          # 插件 1：独立 Gradle 工程 + 自带 gradlew
+│   ├── external-auth/          # 外置登录（独立 Gradle 工程 + 自带 gradlew）
+│   │   ├── build.gradle.kts
+│   │   ├── gradle.properties   # plugin_id / plugin_version / mc
+│   │   └── src/main/java/...
+│   ├── raid-support/           # 袭击农场
+│   │   ├── build.gradle.kts
+│   │   ├── gradle.properties
+│   │   └── src/main/java/...
+│   └── food-restock/           # 食物补给
 │       ├── build.gradle.kts
-│       ├── gradle.properties   # plugin_id / plugin_version / mc
-│       ├── src/main/java/...
-│       └── docs/               # 插件自己的设计与使用文档
+│       ├── gradle.properties
+│       └── src/main/java/...
 ├── shared/                     # 多个插件共用的少量源码（编译进各插件 jar）
 │   └── src/main/java/ltd/ws01/zenithproxy/suite/...
 ├── config/                     # 统一配置根目录：一个插件一个子目录
 │   ├── README.md
-│   └── external-auth/
+│   ├── external-auth/
+│   │   └── config.example.json
+│   ├── raid-support/
+│   │   └── config.example.json
+│   └── food-restock/
 │       └── config.example.json
 ├── plugins/                    # 运行时插件 jar（ZenithProxy 固定读取，git 忽略）
 ├── scripts/
@@ -50,7 +62,7 @@ ZenithProxyPlugins/
     ├── plugin-loading.md       # ZenithProxy 插件加载/配置/热重载机制（含源码依据）
     ├── config.md               # 本仓库的配置与开关约定
     ├── repo-layout.md          # 为什么这样分目录、怎么加新插件
-    └── raid-farm.md            # 袭击农场方案（后续开发）
+    └── raid-farm.md            # 袭击农场方案（已实现为 raid-support）
 ```
 
 > **为什么插件源码在 `plugins-src/` 而不是根目录？**
@@ -105,7 +117,14 @@ ZenithProxy 的工作目录布局（`config/` 与 `plugins/` 都相对于**启�
         └── token.json             # 可选 token 缓存（0600）
 ```
 
-安装：
+本地运行环境已经就绪（`ZenithProxy.jar` + 三个插件 jar + 生成的配置文件），
+首次配置见 [SETUP.md](SETUP.md)，启动：
+
+```bash
+./run.sh
+```
+
+安装到其他工作目录：
 
 ```bash
 scripts/install.sh /path/to/zenithproxy-workdir
@@ -165,6 +184,9 @@ cp plugins-src/external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugi
 
 - [docs/plugin-loading.md](docs/plugin-loading.md) — 插件发现、类加载、配置路径、运行时开关的源码级结论
 - [docs/config.md](docs/config.md) — 配置目录、热重载、开关语义
+- [docs/task-coordination.md](docs/task-coordination.md) — 多插件容器/寻路优先级、抢占与恢复
 - [docs/repo-layout.md](docs/repo-layout.md) — 仓库结构与构建方式
-- [docs/raid-farm.md](docs/raid-farm.md) — 袭击农场落地方案（下一阶段）
+- [docs/raid-farm.md](docs/raid-farm.md) — 袭击农场落地方案（已实现为 `raid-support`）
 - [external-auth/README.md](plugins-src/external-auth/README.md) — 外置登录插件说明
+- [raid-support/README.md](plugins-src/raid-support/README.md) — 袭击农场插件说明
+- [food-restock/README.md](plugins-src/food-restock/README.md) — 食物补给插件说明
