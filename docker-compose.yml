@@ -11,6 +11,10 @@ services:
     volumes:
       # Persistent runtime directory: config.json, plugins/, config/<id>/, log/
       - zenithproxy:/opt/ZenithProxy
+      # To reuse the configs from this checkout (recommended when migrating
+      # from a bare-metal run), uncomment both lines:
+      # - ./config.json:/opt/ZenithProxy/config.json
+      # - ./config:/opt/ZenithProxy/config
     environment:
       # ---- target server ----
       MC_SERVER_ADDRESS: "${MC_SERVER_ADDRESS:?set MC_SERVER_ADDRESS in .env}"

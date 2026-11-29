@@ -133,15 +133,19 @@ volumes:
 └── log/
 ```
 
-如果想直接使用仓库里已有的配置，可以改成 bind mount：
+如果想直接使用仓库里已有的配置，可以改成 bind mount（`docker-compose.yml` 里已经留了注释）：
 
 ```yaml
 volumes:
-  - ./config:/opt/ZenithProxy/config
+  - zenithproxy:/opt/ZenithProxy
   - ./config.json:/opt/ZenithProxy/config.json
+  - ./config:/opt/ZenithProxy/config
 ```
 
-但注意 `config.json` 里可能包含账号/服务器信息，不要提交。
+这会复用当前裸机运行的核心 `config.json`、三个插件配置和 token，**不需要重新调参**。
+注意 `config.json` / `config/*/config.json` 里可能包含账号、token、箱子坐标，不要提交。
+
+如果从零开始，只用 `.env`，则核心模块（`killAura` / `autoOmen` / `antiAFK` 等）需要在容器终端里再用命令配置一次，或通过 `ZENITH_CONFIG_*` 注入。
 
 ## 操作容器
 
