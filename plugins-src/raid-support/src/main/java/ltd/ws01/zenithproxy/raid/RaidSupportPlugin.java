@@ -7,6 +7,7 @@ import ltd.ws01.zenithproxy.BuildConstants;
 import ltd.ws01.zenithproxy.raid.command.RaidSupportCommand;
 import ltd.ws01.zenithproxy.raid.module.DeathRecoveryModule;
 import ltd.ws01.zenithproxy.raid.module.PotionRestockModule;
+import ltd.ws01.zenithproxy.suite.config.EnvConfig;
 import ltd.ws01.zenithproxy.suite.config.JsonConfigFile;
 import ltd.ws01.zenithproxy.suite.config.PluginPaths;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -53,6 +54,8 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
             CONFIG = new RaidSupportConfig();
         }
         CONFIG.normalize();
+        applyEnvOverrides(CONFIG, "startup");
+        CONFIG.normalize();
 
         DEATH_RECOVERY = new DeathRecoveryModule();
         POTION_RESTOCK = new PotionRestockModule();
@@ -84,6 +87,7 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
     public static synchronized void applyConfig(final RaidSupportConfig fresh, final String source) {
         if (fresh == null) return;
         RaidSupportConfig.copyInto(CONFIG, fresh);
+        applyEnvOverrides(CONFIG, source);
         syncModules();
         LOG.info("raid-support: config reloaded ({}), enabled={} deathRecovery={} restock={} stash={}",
             source, CONFIG.enabled, CONFIG.deathRecovery.enabled, CONFIG.potionRestock.enabled, CONFIG.stash.enabled);
@@ -91,6 +95,35 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
     }
 
     /** 按配置同步两个模块的启用状态；模块/命令本身始终注册。 */
+    /**
+     * Docker 友好的覆盖项。环境变量只修改内存中的配置，不写回 JSON；
+     * 每次文件热重载后重新应用，保证 env 的优先级高于文件。
+     */
+    private static void applyEnvOverrides(final RaidSupportConfig config, final String source) {
+        if (config == null) return;
+        boolean changed = false;
+        final Boolean enabled = EnvConfig.bool("ZP_RAID_ENABLED");
+        if (enabled != null) { config.enabled = enabled; changed = true; }
+        final Integer minPotions = EnvConfig.integer("ZP_RAID_MIN_POTIONS");
+        if (minPotions != null) { config.potionRestock.minPotions = minPotions; changed = true; }
+        final Integer slots = EnvConfig.integer("ZP_RAID_WITHDRAW_SLOTS");
+        if (slots != null) { config.potionRestock.withdrawSlots = slots; changed = true; }
+        final Integer x = EnvConfig.integer("ZP_RAID_STASH_X");
+        final Integer y = EnvConfig.integer("ZP_RAID_STASH_Y");
+        final Integer z = EnvConfig.integer("ZP_RAID_STASH_Z");
+        if (x != null && y != null && z != null) {
+            config.stash.x = x;
+            config.stash.y = y;
+            config.stash.z = z;
+            config.stash.enabled = true;
+            changed = true;
+        }
+        final Boolean stashEnabled = EnvConfig.bool("ZP_RAID_STASH_ENABLED");
+        if (stashEnabled != null) { config.stash.enabled = stashEnabled; changed = true; }
+        config.normalize();
+        if (changed) LOG.info("raid-support: environment overrides applied ({})", source);
+    }
+
     public static void syncModules() {
         if (DEATH_RECOVERY != null) DEATH_RECOVERY.syncEnabledFromConfig();
         if (POTION_RESTOCK != null) POTION_RESTOCK.syncEnabledFromConfig();

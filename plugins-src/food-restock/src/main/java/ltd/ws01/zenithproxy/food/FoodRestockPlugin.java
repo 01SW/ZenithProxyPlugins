@@ -6,6 +6,7 @@ import com.zenith.plugin.api.ZenithProxyPlugin;
 import ltd.ws01.zenithproxy.BuildConstants;
 import ltd.ws01.zenithproxy.food.command.FoodRestockCommand;
 import ltd.ws01.zenithproxy.food.module.FoodRestockModule;
+import ltd.ws01.zenithproxy.suite.config.EnvConfig;
 import ltd.ws01.zenithproxy.suite.config.JsonConfigFile;
 import ltd.ws01.zenithproxy.suite.config.PluginPaths;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -48,6 +49,8 @@ public class FoodRestockPlugin implements ZenithProxyPlugin {
             CONFIG = new FoodRestockConfig();
         }
         CONFIG.normalize();
+        applyEnvOverrides(CONFIG, "startup");
+        CONFIG.normalize();
 
         MODULE = new FoodRestockModule();
         pluginAPI.registerModule(MODULE);
@@ -74,12 +77,43 @@ public class FoodRestockPlugin implements ZenithProxyPlugin {
     public static synchronized void applyConfig(final FoodRestockConfig fresh, final String source) {
         if (fresh == null) return;
         FoodRestockConfig.copyInto(CONFIG, fresh);
+        applyEnvOverrides(CONFIG, source);
         syncModule();
         LOG.info("food-restock: config reloaded ({}), enabled={} minFoodItems={} stash={}",
             source, CONFIG.enabled, CONFIG.minFoodItems, CONFIG.stash.enabled);
         if (CONFIG.enabled && !CONFIG.stash.enabled) {
             LOG.warn("food-restock: stash.enabled=false; restock will stay idle");
         }
+    }
+
+    /**
+     * Docker 友好的覆盖项。环境变量只修改内存中的配置，不写回 JSON。
+     */
+    private static void applyEnvOverrides(final FoodRestockConfig config, final String source) {
+        if (config == null) return;
+        boolean changed = false;
+        final Boolean enabled = EnvConfig.bool("ZP_FOOD_ENABLED");
+        if (enabled != null) { config.enabled = enabled; changed = true; }
+        final Integer minFood = EnvConfig.integer("ZP_FOOD_MIN_FOOD_ITEMS");
+        if (minFood != null) { config.minFoodItems = minFood; changed = true; }
+        final Integer slots = EnvConfig.integer("ZP_FOOD_WITHDRAW_SLOTS");
+        if (slots != null) { config.withdrawSlots = slots; changed = true; }
+        final Boolean onlyNoRaid = EnvConfig.bool("ZP_FOOD_ONLY_WHEN_NO_RAID");
+        if (onlyNoRaid != null) { config.onlyWhenNoRaid = onlyNoRaid; changed = true; }
+        final Integer x = EnvConfig.integer("ZP_FOOD_STASH_X");
+        final Integer y = EnvConfig.integer("ZP_FOOD_STASH_Y");
+        final Integer z = EnvConfig.integer("ZP_FOOD_STASH_Z");
+        if (x != null && y != null && z != null) {
+            config.stash.x = x;
+            config.stash.y = y;
+            config.stash.z = z;
+            config.stash.enabled = true;
+            changed = true;
+        }
+        final Boolean stashEnabled = EnvConfig.bool("ZP_FOOD_STASH_ENABLED");
+        if (stashEnabled != null) { config.stash.enabled = stashEnabled; changed = true; }
+        config.normalize();
+        if (changed) LOG.info("food-restock: environment overrides applied ({})", source);
     }
 
     public static void syncModule() {

@@ -1,0 +1,20 @@
+ZenithProxy + ZenithProxyPlugins suite
+======================================
+
+This image contains AGPL-3.0 works:
+
+1. ZenithProxy
+   Copyright rfresh2 and contributors
+   https://github.com/rfresh2/ZenithProxy
+   Source for the exact release is available at:
+   https://github.com/rfresh2/ZenithProxy/releases
+
+2. ZenithProxyExternalAuth, RaidSupport, FoodRestock
+   Copyright ws01 and contributors
+   https://git.ws01.ltd/ws01/ZenithProxyPlugins
+   The plugin jars are built from this repository during `docker build`.
+
+The launcher binary is the official `launcher-v3` Alpine build published by the
+ZenithProxy project and is redistributed unmodified.
+
+License text: /opt/zenith/LICENSE (AGPL-3.0).

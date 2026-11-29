@@ -21,7 +21,7 @@ ZenithProxyPlugins 是 [ZenithProxy](https://github.com/rfresh2/ZenithProxy) 的
 
 | 项 | 值 |
 |---|---|
-| ZenithProxy | 3.8.2（构建基线；Docker 镜像仍固定 3.8.0） |
+| ZenithProxy | 3.8.2（构建基线；Docker 镜像固定 3.8.2） |
 | Minecraft | 26.3.0 |
 | Java | 25（插件 class 版本必须匹配） |
 | Gradle | 每个插件自带 wrapper（9.8.2） |
@@ -37,6 +37,11 @@ ZenithProxyPlugins 是 [ZenithProxy](https://github.com/rfresh2/ZenithProxy) 的
 ZenithProxyPlugins/
 ├── AGENTS.md                    # 本文件
 ├── README.md                    # 用户入口：插件清单、构建、部署
+├── DOCKER.md                    # 多插件 Docker 镜像使用说明
+├── Dockerfile                   # 根镜像：编译三个插件 + 固定 ZenithProxy
+├── docker/                      # entrypoint / launch_config / NOTICE
+├── docker-compose.yml           # 持久化 volume + 环境变量示例
+├── .env.example                 # Docker 环境变量模板
 ├── plugins-src/                 # 所有插件源码（新增插件只在这里加目录）
 │   ├── external-auth/
 │   │   ├── build.gradle.kts
@@ -415,7 +420,7 @@ scripts/install.sh /path/to/zenithproxy-workdir
 10. **token 失效过度**：只在凭证字段变化时 `invalidate()`；单纯开关/日志字段变化不要清 token。
 11. **关闭插件不恢复身份**：`extauth off` 必须恢复接管前的 `authentication` 快照。
 12. **监听器自触发**：`JsonConfigFile` 用“最近写入字节”忽略自己的写事件；新增写入路径时不要绕过它。
-13. **Docker 构建上下文弄错**：`Dockerfile` 在 `plugins-src/external-auth/`，`docker build` 的上下文也必须是该目录。
+13. **Docker 构建上下文弄错**：根镜像在仓库根 `Dockerfile`，上下文必须是仓库根；`plugins-src/external-auth/` 的旧镜像上下文才是插件目录。
 14. **`plugins/README.md` 被误删**：`plugins/` 只忽略 jar，README 是跟踪文件。
 15. **在 `~/.gradle` 只读环境构建失败**：用仓库内 `.gradle-home`（脚本已默认）。
 
@@ -444,6 +449,7 @@ scripts/install.sh /path/to/zenithproxy-workdir
 | 食物补给入口/配置/模块/命令 | `plugins-src/food-restock/src/main/java/ltd/ws01/zenithproxy/food/` |
 | 跨插件租约 / 原生背包模块暂停 | `shared/src/main/java/ltd/ws01/zenithproxy/suite/task/TaskCoordinator.java`、`.../suite/inventory/NativeInventoryModules.java` |
 | 构建 / 安装 | `scripts/build-all.sh`、`scripts/install.sh` |
+| Docker 镜像 | `Dockerfile`、`docker/entrypoint.sh`、`docker-compose.yml`、`DOCKER.md` |
 | 插件构建配置 | `plugins-src/external-auth/build.gradle.kts`、`plugins-src/raid-support/build.gradle.kts`、`plugins-src/food-restock/build.gradle.kts` |
 
 ---

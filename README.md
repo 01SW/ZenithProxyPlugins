@@ -110,11 +110,15 @@ ZenithProxy 的工作目录布局（`config/` 与 `plugins/` 都相对于**启�
 ├── config.json                    # ZenithProxy 本体配置
 ├── launch_config.json
 ├── plugins/
-│   └── ZenithProxyExternalAuth-0.7.0.jar
+│   ├── ZenithProxyExternalAuth-0.7.0.jar
+│   ├── RaidSupport-0.1.0.jar
+│   └── FoodRestock-0.1.0.jar
 └── config/
-    └── external-auth/
-        ├── config.json            # 插件配置（含密码，勿提交）
-        └── token.json             # 可选 token 缓存（0600）
+    ├── external-auth/
+    │   ├── config.json            # 插件配置（含密码，勿提交）
+    │   └── token.json             # 可选 token 缓存（0600）
+    ├── raid-support/config.json
+    └── food-restock/config.json
 ```
 
 本地运行环境已经就绪（`ZenithProxy.jar` + 三个插件 jar + 生成的配置文件），
@@ -124,12 +128,26 @@ ZenithProxy 的工作目录布局（`config/` 与 `plugins/` 都相对于**启�
 ./run.sh
 ```
 
+### Docker
+
+镜像包含 ZenithProxy + 三个插件，推荐用 Docker 部署：
+
+```bash
+cp .env.example .env
+# 编辑 .env：目标服、外置认证、药水箱/食物箱坐标
+docker compose up -d --build
+docker compose logs -f
+```
+
+镜像名：`ws01/zenithproxy-suite:26.3`。完整变量、volume、attach 与升级方式见
+[DOCKER.md](DOCKER.md)。
+
 安装到其他工作目录：
 
 ```bash
 scripts/install.sh /path/to/zenithproxy-workdir
 # 等价于：
-cp plugins-src/external-auth/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
+cp plugins-src/*/build/libs/*.jar /path/to/zenithproxy-workdir/plugins/
 ```
 
 首次启动会生成空的 `config/external-auth/config.json`，填入

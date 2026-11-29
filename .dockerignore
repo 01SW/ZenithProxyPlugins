@@ -1,0 +1,25 @@
+# Never include local state or secrets in the build context.
+.git
+.gitignore
+.gradle
+.gradle-home
+.docker
+.screen
+.tmp-zp
+**/build
+**/log
+config
+config.json
+launch_config.json
+log
+plugins
+run
+*.log
+.env
+AGENTS.md
+README.md
+SETUP.md
+docs
+run.sh
+ZenithProxy.jar
+server-icon.png
