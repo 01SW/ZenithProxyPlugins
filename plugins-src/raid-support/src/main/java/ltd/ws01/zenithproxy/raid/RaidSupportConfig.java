@@ -18,11 +18,18 @@ public class RaidSupportConfig {
     public PotionRestock potionRestock = new PotionRestock();
     public Stash stash = new Stash();
 
+    /** 每次脱战/上线/被击退后先回到这个击杀点，再让 AutoOmen 喝药。 */
+    public RaidSpot raidSpot = new RaidSpot();
+
     /** 把明显不可能的数值修正到安全值；在加载 / 热重载后调用。 */
     public void normalize() {
         if (deathRecovery == null) deathRecovery = new DeathRecovery();
         if (potionRestock == null) potionRestock = new PotionRestock();
         if (stash == null) stash = new Stash();
+        if (raidSpot == null) raidSpot = new RaidSpot();
+        raidSpot.tolerance = Math.max(0.25, raidSpot.tolerance);
+        raidSpot.pathTimeoutSeconds = Math.max(1, raidSpot.pathTimeoutSeconds);
+        raidSpot.retryCooldownSeconds = Math.max(0, raidSpot.retryCooldownSeconds);
         deathRecovery.pathTimeoutSeconds = Math.max(1, deathRecovery.pathTimeoutSeconds);
         deathRecovery.collectTicks = Math.max(0, deathRecovery.collectTicks);
         deathRecovery.retries = Math.max(0, deathRecovery.retries);
@@ -50,6 +57,7 @@ public class RaidSupportConfig {
         target.deathRecovery = source.deathRecovery == null ? new DeathRecovery() : source.deathRecovery;
         target.potionRestock = source.potionRestock == null ? new PotionRestock() : source.potionRestock;
         target.stash = source.stash == null ? new Stash() : source.stash;
+        target.raidSpot = source.raidSpot == null ? new RaidSpot() : source.raidSpot;
         target.normalize();
     }
 
@@ -93,6 +101,18 @@ public class RaidSupportConfig {
         public int withdrawTimeoutTicks = 100;
         /** 等待关箱完成的 tick 数。 */
         public int closeTimeoutTicks = 60;
+    }
+
+    /** 击杀点：脱战后先回到这里，再允许 AutoOmen 喝药。 */
+    public static class RaidSpot {
+        public boolean enabled = true;
+        public int x = -121563;
+        public int y = 36;
+        public int z = 82291;
+        /** 允许的误差（格）。 */
+        public double tolerance = 1.0;
+        public int pathTimeoutSeconds = 10;
+        public int retryCooldownSeconds = 5;
     }
 
     /** 药水箱坐标；必须能被 bot 在交互距离内右键到。 */

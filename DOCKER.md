@@ -96,6 +96,8 @@ ZP_FOOD_STASH_Z=-20
 | `ZP_RAID_STASH_ENABLED` | 显式覆盖 stash 开关 |
 | `ZP_RAID_MIN_POTIONS` | 低于多少瓶补货 |
 | `ZP_RAID_WITHDRAW_SLOTS` | 单次取多少个槽位 |
+| `ZP_RAID_SPOT_X/Y/Z` | 击杀点坐标；三个都给时自动启用 raidSpot |
+| `ZP_RAID_SPOT_ENABLED` | 显式覆盖击杀点回位开关 |
 
 ### food-restock
 

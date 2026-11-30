@@ -7,6 +7,7 @@ import ltd.ws01.zenithproxy.BuildConstants;
 import ltd.ws01.zenithproxy.raid.command.RaidSupportCommand;
 import ltd.ws01.zenithproxy.raid.module.DeathRecoveryModule;
 import ltd.ws01.zenithproxy.raid.module.PotionRestockModule;
+import ltd.ws01.zenithproxy.raid.module.RaidSpotModule;
 import ltd.ws01.zenithproxy.suite.config.EnvConfig;
 import ltd.ws01.zenithproxy.suite.config.JsonConfigFile;
 import ltd.ws01.zenithproxy.suite.config.PluginPaths;
@@ -39,6 +40,7 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
     public static JsonConfigFile<RaidSupportConfig> CONFIG_FILE;
     public static DeathRecoveryModule DEATH_RECOVERY;
     public static PotionRestockModule POTION_RESTOCK;
+    public static RaidSpotModule RAID_SPOT;
 
     @Override
     public void onLoad(final PluginAPI pluginAPI) {
@@ -59,8 +61,10 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
 
         DEATH_RECOVERY = new DeathRecoveryModule();
         POTION_RESTOCK = new PotionRestockModule();
+        RAID_SPOT = new RaidSpotModule();
         pluginAPI.registerModule(DEATH_RECOVERY);
         pluginAPI.registerModule(POTION_RESTOCK);
+        pluginAPI.registerModule(RAID_SPOT);
         pluginAPI.registerCommand(new RaidSupportCommand());
 
         CONFIG_FILE.watch(
@@ -120,6 +124,18 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
         }
         final Boolean stashEnabled = EnvConfig.bool("ZP_RAID_STASH_ENABLED");
         if (stashEnabled != null) { config.stash.enabled = stashEnabled; changed = true; }
+        final Integer spotX = EnvConfig.integer("ZP_RAID_SPOT_X");
+        final Integer spotY = EnvConfig.integer("ZP_RAID_SPOT_Y");
+        final Integer spotZ = EnvConfig.integer("ZP_RAID_SPOT_Z");
+        if (spotX != null && spotY != null && spotZ != null) {
+            config.raidSpot.x = spotX;
+            config.raidSpot.y = spotY;
+            config.raidSpot.z = spotZ;
+            config.raidSpot.enabled = true;
+            changed = true;
+        }
+        final Boolean spotEnabled = EnvConfig.bool("ZP_RAID_SPOT_ENABLED");
+        if (spotEnabled != null) { config.raidSpot.enabled = spotEnabled; changed = true; }
         config.normalize();
         if (changed) LOG.info("raid-support: environment overrides applied ({})", source);
     }
@@ -127,6 +143,7 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
     public static void syncModules() {
         if (DEATH_RECOVERY != null) DEATH_RECOVERY.syncEnabledFromConfig();
         if (POTION_RESTOCK != null) POTION_RESTOCK.syncEnabledFromConfig();
+        if (RAID_SPOT != null) RAID_SPOT.syncEnabledFromConfig();
     }
 
     /** 命令 `raidSupport on/off` 使用：先改内存，再立即落盘。 */
@@ -153,6 +170,11 @@ public class RaidSupportPlugin implements ZenithProxyPlugin {
             && CONFIG.potionRestock.minPotions < 1) {
             LOG.warn("raid-support: potionRestock.minPotions={} means restock never triggers",
                 CONFIG.potionRestock.minPotions);
+        }
+        if (CONFIG.enabled && CONFIG.raidSpot.enabled
+            && CONFIG.raidSpot.x == 0 && CONFIG.raidSpot.y == 64 && CONFIG.raidSpot.z == 0) {
+            LOG.warn("raid-support: raidSpot.enabled=true but coordinates are still the default [0, 64, 0]; "
+                + "set raidSpot.x/y/z in {} or disable raidSpot", CONFIG_FILE.file());
         }
     }
 }

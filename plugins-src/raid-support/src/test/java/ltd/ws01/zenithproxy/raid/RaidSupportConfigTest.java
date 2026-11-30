@@ -20,6 +20,10 @@ class RaidSupportConfigTest {
         assertTrue(config.enabled);
         assertTrue(config.deathRecovery.enabled);
         assertTrue(config.potionRestock.enabled);
+        assertTrue(config.raidSpot.enabled);
+        assertEquals(-121563, config.raidSpot.x);
+        assertEquals(36, config.raidSpot.y);
+        assertEquals(82291, config.raidSpot.z);
         assertFalse(config.stash.enabled);
         assertEquals(2, config.potionRestock.minPotions);
         assertEquals(6, config.potionRestock.withdrawSlots);
@@ -90,6 +94,25 @@ class RaidSupportConfigTest {
         assertEquals(1, config.potionRestock.withdrawSlots);
         assertEquals(1, config.potionRestock.openTimeoutTicks);
         assertEquals(1, config.potionRestock.closeTimeoutTicks);
+    }
+
+    @Test
+    void raidSpotCopiesAndClampsTolerance() {
+        final RaidSupportConfig target = new RaidSupportConfig();
+        final RaidSupportConfig source = new RaidSupportConfig();
+        source.raidSpot.enabled = true;
+        source.raidSpot.x = 10;
+        source.raidSpot.y = 20;
+        source.raidSpot.z = 30;
+        source.raidSpot.tolerance = 0.01;
+
+        RaidSupportConfig.copyInto(target, source);
+
+        assertTrue(target.raidSpot.enabled);
+        assertEquals(10, target.raidSpot.x);
+        assertEquals(20, target.raidSpot.y);
+        assertEquals(30, target.raidSpot.z);
+        assertEquals(0.25, target.raidSpot.tolerance);
     }
 
     @Test

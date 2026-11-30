@@ -31,6 +31,9 @@ services:
       ZP_RAID_STASH_Y: "${ZP_RAID_STASH_Y:-}"
       ZP_RAID_STASH_Z: "${ZP_RAID_STASH_Z:-}"
       ZP_RAID_MIN_POTIONS: "${ZP_RAID_MIN_POTIONS:-2}"
+      ZP_RAID_SPOT_X: "${ZP_RAID_SPOT_X:-}"
+      ZP_RAID_SPOT_Y: "${ZP_RAID_SPOT_Y:-}"
+      ZP_RAID_SPOT_Z: "${ZP_RAID_SPOT_Z:-}"
 
       # ---- food-restock plugin ----
       ZP_FOOD_STASH_X: "${ZP_FOOD_STASH_X:-}"

@@ -28,5 +28,14 @@
     "x": 0,
     "y": 64,
     "z": 0
+  },
+  "raidSpot": {
+    "enabled": true,
+    "x": -121563,
+    "y": 36,
+    "z": 82291,
+    "tolerance": 1.0,
+    "pathTimeoutSeconds": 10,
+    "retryCooldownSeconds": 5
   }
 }

@@ -198,6 +198,8 @@ public class RaidSupportCommand extends Command {
             .addField("Potions", potion == null ? "-" : potion.potions(), true)
             .addField("Config", configPath(), false)
             .addField("Stash", stashText(), false)
+            .addField("Raid Spot", raidSpotText(), false)
+            .addField("Raid Spot State", raidSpotState(), false)
             .addField("Core Modules", coreStatus(), false)
             .addField("Task Locks", TaskCoordinator.instance().describe(), false);
         final String coreWarning = coreWarning();
@@ -325,6 +327,22 @@ public class RaidSupportCommand extends Command {
     }
 
     private record ContainerHit(int x, int y, int z, String name, int distSq) {}
+
+    private String raidSpotText() {
+        final var config = RaidSupportPlugin.CONFIG;
+        if (config == null || !config.raidSpot.enabled) return "disabled";
+        return "[" + config.raidSpot.x + ", " + config.raidSpot.y + ", " + config.raidSpot.z
+            + "] tolerance=" + config.raidSpot.tolerance;
+    }
+
+    private String raidSpotState() {
+        final var module = RaidSupportPlugin.RAID_SPOT;
+        if (module == null) return "-";
+        final var status = module.status();
+        return status.state() + " dist=" + String.format(java.util.Locale.ROOT, "%.2f", status.distance())
+            + (status.autoOmenSuspended() ? " autoOmen=paused" : "")
+            + " " + safe(status.message());
+    }
 
     private String stashText() {
         final RaidSupportConfig config = RaidSupportPlugin.CONFIG;

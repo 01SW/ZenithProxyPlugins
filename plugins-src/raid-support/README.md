@@ -48,9 +48,28 @@
     "x": 0,
     "y": 64,
     "z": 0
+  },
+  "raidSpot": {
+    "enabled": true,
+    "x": -121563,
+    "y": 36,
+    "z": 82291,
+    "tolerance": 1.0,
+    "pathTimeoutSeconds": 10,
+    "retryCooldownSeconds": 5
   }
 }
 ```
+
+### 击杀点回位（raidSpot）
+
+bot 被击退 1–2 格就可能超出 KillAura 距离，导致 raid 卡住。开启后：
+
+1. 只要 bot 不在 `raidSpot` 的 `tolerance` 范围内，就先暂停原生 `AutoOmen`；
+2. 用低优先级 `PATHING` 租约走回击杀点（不会打断药水/食物补给或死亡回位）；
+3. 到达后才恢复 `AutoOmen`，它才会喝药开下一轮。
+
+`pathfinder.allowBreak=false` 时寻路不会挖方块；走不过去就超时/冷却重试，不会破坏农场。
 
 完整模板见 [`config/raid-support/config.example.json`](../../config/raid-support/config.example.json)。
 
